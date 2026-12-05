@@ -66,8 +66,10 @@ def _schema(hass: HomeAssistant, felder: tuple[str, ...], werte: dict[str, Any])
                 mode=selector.SelectSelectorMode.DROPDOWN))
         elif f in ZAHLEN:
             mini, maxi, einheit = ZAHLEN[f]
-            sel = selector.NumberSelector(selector.NumberSelectorConfig(
-                min=mini, max=maxi, step=1, unit_of_measurement=einheit, mode=selector.NumberSelectorMode.BOX))
+            konfig = selector.NumberSelectorConfig(min=mini, max=maxi, step=1, mode=selector.NumberSelectorMode.BOX)
+            if einheit:  # None ist für die Einheit nicht erlaubt – dann bricht die Einrichtung ab
+                konfig["unit_of_measurement"] = einheit
+            sel = selector.NumberSelector(konfig)
         elif f in (CONF_PAPERLESS, CONF_WEBDAV, CONF_IMAP):
             domain = {CONF_PAPERLESS: PAPERLESS_DOMAIN, CONF_WEBDAV: WEBDAV_DOMAIN, CONF_IMAP: IMAP_DOMAIN}[f]
             sel = selector.SelectSelector(selector.SelectSelectorConfig(options=_eintraege(hass, domain),
