@@ -1,0 +1,1628 @@
+/* peBs Krankenkassenleistungen – Karte
+ * Wird von der Integration ausgeliefert und auf allen Dashboards geladen: type: custom:pebs-kk-leistungen-karte
+ * Daten kommen über den Websocket-Befehl pebs_kk_leistungen/daten (nur Administratoren, wenn so eingestellt),
+ * Änderungen über die Dienste der Integration. Diagramme: eigenes SVG, feste Farbe je Bereich (hell/dunkel),
+ * Tooltip und Tabellenansicht zu jedem Diagramm.
+ * Optionen: tab (Start-Reiter), person (Schlüssel oder person.xyz), titel.
+ */
+const VERSION = "1.0.0";
+const DOMAIN = "pebs_kk_leistungen";
+const STATUS_SENSOR = "sensor.pebs_kk_status";
+
+// Bereiche in fester Reihenfolge = feste Farbe (Farbe folgt dem Bereich, nie dem Rang)
+const BEREICH_REIHE = ["ambulant", "zahn", "krankenhaus", "arznei", "hilfsmittel", "heilmittel", "sonstige"];
+const FARBEN = {
+  hell: ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"],
+  dunkel: ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"],
+};
+const GRAU = { hell: "#b4b4b4", dunkel: "#5a5a5a" };
+const STATUS = { gut: "#0aac23", warnung: "#fbb315", ernst: "#f18a59", kritisch: "#dc3c3d" };
+const BLAU = ["#cce3fd", "#b6d5f8", "#9dc8f7", "#84b9f3", "#6aabf1", "#519ced", "#338ced", "#257de0", "#2370cd", "#1b64be", "#1757ac", "#0f4a96", "#0e3d7e"];
+const TABS = [
+  ["uebersicht", "Übersicht", "mdi:view-dashboard-outline"], ["leistungen", "Leistungen", "mdi:format-list-bulleted"],
+  ["diagramme", "Diagramme", "mdi:chart-bar"], ["erkrankungen", "Erkrankungen", "mdi:clipboard-pulse-outline"],
+  ["medikamente", "Medikamente", "mdi:pill"], ["aerzte", "Ärzte & Einrichtungen", "mdi:stethoscope"],
+  ["zahn", "Zahnarzt", "mdi:tooth-outline"], ["krankmeldungen", "Krankmeldungen", "mdi:bed-outline"],
+  ["kommunikation", "Kommunikation", "mdi:email-multiple-outline"], ["dokumente", "Dokumente", "mdi:folder-upload-outline"],
+  ["personen", "Personen", "mdi:account-multiple-outline"],
+];
+const ERKRANKUNG_STATUS = {
+  dauerhaft: ["dauerhaft", "mdi:infinity"], mehrfach: ["mehrfach", "mdi:repeat"],
+  einmalig: ["einmalig", "mdi:numeric-1-circle-outline"], verdacht: ["Verdacht", "mdi:help-circle-outline"],
+};
+const QUELLE_ART = {
+  leistungsauskunft: "Leistungsauskunft", patientenquittung: "Patientenquittung", medikationsliste: "Medikationsliste",
+  au: "Krankmeldung", au_liste: "AU-Liste", eigen: "eigener Eintrag",
+};
+const QUELLE_NAME = { paperless: "Paperless", drive: "Synology Drive", mail: "Mail", datei: "hochgeladen", eigen: "eigener Eintrag" };
+const RICHTUNG_ICON = { eingang: "mdi:arrow-down-bold-circle-outline", ausgang: "mdi:arrow-up-bold-circle-outline", dokument: "mdi:file-document-outline" };
+const KANAL_ICON = { email: "mdi:email-outline", brief: "mdi:email-open-outline", telefon: "mdi:phone-outline", app: "mdi:cellphone", persoenlich: "mdi:account-voice", sonstiges: "mdi:dots-horizontal" };
+const MONATE = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
+const SEITE_LISTE = 60;
+
+const fmtZahl = (x, n = 1) => (x === null || x === undefined || Number.isNaN(Number(x)) ? "–" : new Intl.NumberFormat("de-DE", { maximumFractionDigits: n }).format(x));
+const fmtEur = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
+const eur = (x) => (x === null || x === undefined || Number.isNaN(Number(x)) ? "–" : fmtEur.format(x));
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const datum = (iso) => {
+  if (!iso) return "–";
+  const s = String(iso).slice(0, 10);
+  return s.length === 10 ? `${s.slice(8, 10)}.${s.slice(5, 7)}.${s.slice(0, 4)}` : s;
+};
+const zeitraum = (von, bis) => (!bis || bis === von ? datum(von) : `${datum(von)} – ${datum(bis)}`);
+const heuteIso = () => new Date().toISOString().slice(0, 10);
+const tageBis = (iso) => Math.round((new Date(String(iso).slice(0, 10)) - new Date(heuteIso())) / 86400000);
+const norm = (s) => String(s ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+const mz = (n, eins, viele) => `${fmtZahl(n, 0)} ${Number(n) === 1 ? eins : viele}`;
+const tage = (n) => mz(n, "Tag", "Tage");
+
+class PebsKKLeistungenKarte extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._tab = "uebersicht";
+    this._person = "alle";
+    this._offen = new Set();
+    this._filter = { bereich: "", jahr: "", text: "", quelle: "", seiten: 1 };
+    this._kfilter = { richtung: "", grund: "", kanal: "", jahr: "", text: "" };
+    this._afilter = { typ: "" };
+    this._mfilter = { zeige: "aktuell" };
+    this._efilter = { zeige: "aktiv" };
+    this._suche = "";
+    this._d = null;
+    this._fehler = null;
+    this._breite = 700;
+  }
+
+  static getStubConfig() { return {}; }
+
+  setConfig(config) {
+    this._config = config || {};
+    if (this._config.tab && TABS.some((t) => t[0] === this._config.tab)) this._tab = this._config.tab;
+    this._personVorgabe = this._config.person || "";
+  }
+
+  getCardSize() { return 16; }
+
+  connectedCallback() {
+    if (!this._beobachter) {
+      this._beobachter = new ResizeObserver((e) => {
+        const b = Math.floor(e[0].contentRect.width);
+        if (b > 0 && Math.abs(b - this._breite) > 24) {
+          this._breite = b;
+          clearTimeout(this._rz);
+          this._rz = setTimeout(() => this._render(), 150);
+        }
+      });
+      this._beobachter.observe(this);
+    }
+    if (this._hass) this._abonnieren();
+  }
+
+  disconnectedCallback() {
+    if (this._beobachter) { this._beobachter.disconnect(); this._beobachter = null; }
+    if (this._abo) { Promise.resolve(this._abo).then((ab) => ab && ab()).catch(() => {}); this._abo = null; }
+  }
+
+  set hass(hass) {
+    const erst = !this._hass;
+    this._hass = hass;
+    const dunkel = !!hass.themes?.darkMode;
+    if (dunkel !== this._dunkel) { this._dunkel = dunkel; if (this._d) this._render(); }
+    const stand = hass.states[STATUS_SENSOR]?.attributes?.letzter_lauf;
+    if (erst) {
+      this._stand = stand;
+      this._laden();
+      this._abonnieren();
+    } else if (stand && stand !== this._stand) {
+      this._stand = stand;
+      this._ladenBald();
+    }
+  }
+
+  get _farben() { return this._dunkel ? FARBEN.dunkel : FARBEN.hell; }
+  get _grau() { return this._dunkel ? GRAU.dunkel : GRAU.hell; }
+  _bFarbe(b) { const i = BEREICH_REIHE.indexOf(b); return this._farben[i >= 0 ? i : 7]; }
+  _bName(b, kurz = false) { const w = this._d?.wissen?.bereiche?.[b]; return (kurz ? w?.kurz : w?.name) || b; }
+  _bIcon(b) { return this._d?.wissen?.bereiche?.[b]?.icon || "mdi:circle-small"; }
+
+  async _abonnieren() {
+    if (this._abo || !this._hass?.connection?.subscribeMessage) return;
+    this._abo = this._hass.connection.subscribeMessage((ev) => {
+      if (ev?.zustand === "ok" && ev?.letzter_lauf !== this._stand) { this._stand = ev.letzter_lauf; this._ladenBald(); }
+    }, { type: `${DOMAIN}/abonnieren` }).catch(() => null);
+  }
+
+  _ladenBald() { clearTimeout(this._lt); this._lt = setTimeout(() => this._laden(), 300); }
+
+  async _laden() {
+    if (!this._hass) return;
+    if (this._laedt) { this._nochmal = true; return; }
+    this._laedt = true;
+    try {
+      this._d = await this._hass.callWS({ type: `${DOMAIN}/daten` });
+      this._fehler = null;
+      this._personPruefen();
+    } catch (err) {
+      this._fehler = err?.code === "unauthorized"
+        ? "Die Gesundheitsdaten sind in den Einstellungen nur für Administratoren freigegeben."
+        : (err?.message || String(err));
+    }
+    this._laedt = false;
+    if (this._nochmal) { this._nochmal = false; this._ladenBald(); }
+    this._render();
+  }
+
+  _personPruefen() {
+    const a = this._d?.auswertung || {};
+    if (this._personVorgabe && !this._vorgabeAngewandt) {
+      const p = (this._d.personen || []).find((x) => x.key === this._personVorgabe || x.person_entity === this._personVorgabe);
+      if (p && a[p.key]) this._person = p.key;
+      this._vorgabeAngewandt = true;
+    }
+    if (!a[this._person]) this._person = "alle";
+  }
+
+  async _dienst(service, daten) {
+    try {
+      const r = await this._hass.callWS({ type: "call_service", domain: DOMAIN, service, service_data: daten, return_response: true });
+      this._ladenBald();
+      return r?.response ?? true;
+    } catch (err) {
+      this._meldung(`Fehler: ${err?.message || err}`);
+      return null;
+    }
+  }
+
+  _meldung(text) {
+    const m = this.shadowRoot.querySelector(".meldung");
+    if (!m) return;
+    m.textContent = text;
+    m.hidden = false;
+    clearTimeout(this._mt);
+    this._mt = setTimeout(() => { m.hidden = true; }, 7000);
+  }
+
+  // ------------------------------------------------------------------ Daten der gewählten Person
+
+  get _a() { return this._d?.auswertung?.[this._person] || {}; }
+  get _kpi() { return this._a.kpi || {}; }
+  get _aktivePersonen() { return (this._d?.personen || []).filter((p) => !p.ziel); }
+  _personName(key) { return (this._d?.personen || []).find((p) => p.key === key)?.name || (key ? "Person" : "ohne Zuordnung"); }
+  _personFarbe(key) {
+    const p = (this._d?.personen || []).find((x) => x.key === key);
+    if (p?.farbe) return p.farbe;
+    const keys = this._aktivePersonen.map((x) => x.key).sort();
+    const i = keys.indexOf(key);
+    return this._farben[i >= 0 ? i % 8 : 7];
+  }
+  _zeilen() {
+    const z = this._d?.zeilen || [];
+    return this._person === "alle" ? z : z.filter((x) => x.p === this._person);
+  }
+  _erb(key) { return (this._d?.erbringer || {})[key] || null; }
+  _erbName(key, mitFach = false) {
+    const e = this._erb(key);
+    if (!e) return key ? String(key).replace(/^(lanr|nr|name):/, "") : "–";
+    return mitFach && e.fach_name ? `${e.name} · ${e.fach_name}` : e.name;
+  }
+  _icdText(code) { return (this._d?.icd || {})[code] || ""; }
+  _q(schluessel) { return this._d?.wissen?.quellen?.[schluessel] || null; }
+  _quelle(schluessel) {
+    const q = this._q(schluessel);
+    return q ? `<div class="quellen">Quelle: <a href="${esc(q.url)}" target="_blank" rel="noopener">${esc(q.titel)}</a></div>` : "";
+  }
+
+  // ------------------------------------------------------------------ Rahmen
+
+  _render() {
+    const fokus = this._fokusMerken();
+    const d = this._d;
+    const status = this._hass?.states[STATUS_SENSOR];
+    let inhalt;
+    if (this._fehler) inhalt = `<div class="leer"><ha-icon icon="mdi:shield-lock-outline"></ha-icon><br>${esc(this._fehler)}</div>`;
+    else if (!d) inhalt = `<div class="leer">Lade Daten …</div>`;
+    else if (!(d.zeilen || []).length && !(d.dokumente || []).length && !["dokumente", "personen", "krankmeldungen", "kommunikation"].includes(this._tab)) inhalt = this._willkommen();
+    else inhalt = this[`_tab_${this._tab}`]?.() ?? "";
+    const tabs = TABS.map(([k, t, i]) => `<button class="tab ${k === this._tab ? "an" : ""}" data-tab="${k}"><ha-icon icon="${i}"></ha-icon><span>${t}</span></button>`).join("");
+    const personen = this._aktivePersonen;
+    const chips = d && personen.length > 1 ? `<div class="personen-wahl">${[["alle", "Alle"], ...personen.map((p) => [p.key, p.name])].map(([k, n]) => `<button class="pchip ${k === this._person ? "an" : ""}" data-person="${esc(k)}">${k !== "alle" ? `<i style="background:${this._personFarbe(k)}"></i>` : ""}${esc(n)}</button>`).join("")}</div>` : "";
+    const zustand = status?.state || d?.status?.zustand || "–";
+    const meldungen = status?.attributes?.meldungen || d?.status?.meldungen || [];
+    const kpi = d?.auswertung?.alle?.kpi || {};
+    this.shadowRoot.innerHTML = `
+      <style>${this._css()}</style>
+      <ha-card>
+        <div class="kopf">
+          <div class="kopf-text"><div class="titel">${esc(this._config?.titel || "Krankenkassenleistungen")}</div>
+            <div class="unter">${esc(d?.kasse || "")}${kpi.datenstand ? ` · Datenstand ${datum(kpi.datenstand)}` : ""} · ${zustand === "holt" ? "sucht neue Dokumente …" : `aktualisiert ${esc(d?.stand ? datum(d.stand) + " " + String(d.stand).slice(11, 16) : "–")}`}${meldungen.length ? ` · <span class="warn" title="${esc(meldungen.join("\n"))}">${esc(meldungen.length)} Meldung${meldungen.length > 1 ? "en" : ""}</span>` : ""}</div></div>
+          <div class="knoepfe">
+            <button class="knopf flach" data-aktion="zu-hochladen" title="Leistungsauskunft oder Krankmeldung hochladen"><ha-icon icon="mdi:upload"></ha-icon><span class="breit">Hochladen</span></button>
+            <button class="knopf ${zustand === "holt" ? "dreht" : ""}" data-aktion="aktualisieren" title="Ordner, Paperless, Synology Drive und Mails neu durchsuchen"><ha-icon icon="mdi:refresh"></ha-icon><span class="breit">Aktualisieren</span></button>
+          </div>
+        </div>
+        ${chips}
+        <div class="suchzeile"><ha-icon icon="mdi:magnify"></ha-icon><input type="search" class="suche" data-fokus="suche" placeholder="Suchen: Medikament, Diagnose, Arzt, ICD-Code, Datum …" value="${esc(this._suche)}">${this._suche ? `<button class="x" data-aktion="suche-leeren" title="Suche leeren"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}</div>
+        <div class="suchergebnis">${this._suche ? this._suchergebnis() : ""}</div>
+        <nav class="tabs">${tabs}</nav>
+        <div class="meldung" hidden></div>
+        <div class="inhalt">${inhalt}</div>
+        <div class="tooltip" hidden></div>
+        <div class="fuss">Sachliche Auswertung der Kassendaten mit Quellen – keine ärztliche Beratung. Diagnosen stammen aus der Abrechnung und können ungenau sein. · v${VERSION}</div>
+      </ha-card>`;
+    this._verdrahten();
+    this._fokusZurueck(fokus);
+  }
+
+  _fokusMerken() {
+    const el = this.shadowRoot.activeElement;
+    if (!el || !el.dataset?.fokus) return null;
+    return { id: el.dataset.fokus, start: el.selectionStart, ende: el.selectionEnd };
+  }
+
+  _fokusZurueck(f) {
+    if (!f) return;
+    const el = this.shadowRoot.querySelector(`[data-fokus="${CSS.escape(f.id)}"]`);
+    if (!el) return;
+    el.focus();
+    try { if (f.start !== null && f.start !== undefined) el.setSelectionRange(f.start, f.ende); } catch (e) { /* Feldart ohne Auswahl */ }
+  }
+
+  _willkommen() {
+    return `<div class="willkommen">
+      <ha-icon icon="mdi:file-document-plus-outline"></ha-icon>
+      <h3>Noch keine Leistungsdaten</h3>
+      <p>Die Leistungsauskunft der Krankenkasse liegt in der App der elektronischen Patientenakte (ePA). Dort als PDF herunterladen und hier hochladen – oder in Paperless, Synology Drive oder als Mail-Anhang ablegen; die Integration findet sie beim nächsten Durchlauf.</p>
+      <div class="knoepfe mitte"><button class="knopf" data-aktion="zu-hochladen"><ha-icon icon="mdi:upload"></ha-icon><span>PDF hochladen</span></button>
+      <button class="knopf flach" data-aktion="aktualisieren"><ha-icon icon="mdi:refresh"></ha-icon><span>Quellen jetzt durchsuchen</span></button></div>
+      <p class="klein">Krankmeldungen (AU) und Schreiben der Kasse werden ebenfalls erkannt. Weitere Personen lassen sich unter „Personen“ anlegen.</p>
+    </div>`;
+  }
+
+  _verdrahten() {
+    const root = this.shadowRoot;
+    root.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { this._tab = b.dataset.tab; this._render(); }));
+    root.querySelectorAll("[data-person]").forEach((b) => b.addEventListener("click", () => { this._person = b.dataset.person; this._filter.seiten = 1; this._render(); }));
+    root.querySelectorAll("[data-aktion]").forEach((b) => {
+      b.addEventListener("click", (ev) => { ev.stopPropagation(); this._aktion(b, ev); });
+      if (b.tagName !== "BUTTON" && b.tagName !== "A") b.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); this._aktion(b, ev); } });
+    });
+    root.querySelectorAll("form[data-form]").forEach((f) => f.addEventListener("submit", (ev) => { ev.preventDefault(); this._formular(f); }));
+    root.querySelectorAll("[data-filter]").forEach((s) => {
+      const [gruppe, feld] = s.dataset.filter.split(".");
+      const setzen = () => { this[gruppe][feld] = s.type === "checkbox" ? s.checked : s.value; if (gruppe === "_filter" && feld !== "seiten") this._filter.seiten = 1; this._render(); };
+      if (s.tagName === "INPUT" && s.type !== "checkbox") s.addEventListener("input", () => { clearTimeout(this._ft); this._ft = setTimeout(setzen, 350); });
+      else s.addEventListener("change", setzen);
+    });
+    const suche = root.querySelector("input.suche");
+    if (suche) {
+      suche.addEventListener("input", () => {
+        clearTimeout(this._st);
+        this._st = setTimeout(() => {
+          this._suche = suche.value.trim();
+          const ziel = root.querySelector(".suchergebnis");
+          ziel.innerHTML = this._suche ? this._suchergebnis() : "";
+          ziel.querySelectorAll("[data-aktion]").forEach((b) => b.addEventListener("click", (ev) => { ev.stopPropagation(); this._aktion(b, ev); }));
+          const x = root.querySelector(".suchzeile .x");
+          if (!!x !== !!this._suche) this._render();
+        }, 250);
+      });
+    }
+    this._hochladenVerdrahten();
+    const tip = root.querySelector(".tooltip");
+    const zeigen = (el, x, y) => {
+      const karte = root.querySelector("ha-card").getBoundingClientRect();
+      tip.innerHTML = el.dataset.tip;
+      tip.hidden = false;
+      tip.style.left = `${Math.max(4, Math.min(x - karte.left + 14, karte.width - 250))}px`;
+      tip.style.top = `${y - karte.top + 14}px`;
+    };
+    root.querySelectorAll("[data-tip]").forEach((el) => {
+      el.addEventListener("pointermove", (ev) => zeigen(el, ev.clientX, ev.clientY));
+      el.addEventListener("pointerleave", () => { tip.hidden = true; });
+      el.addEventListener("focus", () => { const r = el.getBoundingClientRect(); zeigen(el, r.left + r.width / 2, r.top + r.height / 2); });
+      el.addEventListener("blur", () => { tip.hidden = true; });
+    });
+  }
+
+  _hochladenVerdrahten() {
+    const zone = this.shadowRoot.querySelector(".ablage");
+    if (!zone) return;
+    const input = zone.querySelector("input[type=file]");
+    zone.addEventListener("dragover", (ev) => { ev.preventDefault(); zone.classList.add("ueber"); });
+    zone.addEventListener("dragleave", () => zone.classList.remove("ueber"));
+    zone.addEventListener("drop", (ev) => { ev.preventDefault(); zone.classList.remove("ueber"); this._hochladen([...(ev.dataTransfer?.files || [])]); });
+    input?.addEventListener("change", () => this._hochladen([...(input.files || [])]));
+  }
+
+  async _hochladen(dateien) {
+    if (!dateien.length) return;
+    const person = this.shadowRoot.querySelector("select[name=hochladen_person]")?.value || "";
+    const url = this._d?.einstellungen?.hochladen_url || `/api/${DOMAIN}/hochladen`;
+    const ausgabe = this.shadowRoot.querySelector(".hochgeladen");
+    for (const datei of dateien) {
+      if (ausgabe) ausgabe.innerHTML += `<div>⏳ ${esc(datei.name)} …</div>`;
+      const form = new FormData();
+      form.append("datei", datei, datei.name);
+      if (person) form.append("person", person);
+      let text;
+      try {
+        const antwort = this._hass.fetchWithAuth
+          ? await this._hass.fetchWithAuth(url, { method: "POST", body: form })
+          : await fetch(url, { method: "POST", body: form, headers: { Authorization: `Bearer ${this._hass.auth.data.access_token}` } });
+        const r = await antwort.json();
+        text = r.ok
+          ? `✓ ${esc(r.datei)}: ${esc(r.art)} – ${r.zeilen} Leistungen${r.krankmeldungen ? `, ${r.krankmeldungen} Krankmeldung(en)` : ""}${(r.hinweise || []).length ? ` · ${esc(r.hinweise.join(" "))}` : ""}`
+          : `✗ ${esc(datei.name)}: ${esc(r.fehler || "Fehler")}`;
+      } catch (err) {
+        text = `✗ ${esc(datei.name)}: ${esc(err?.message || err)}`;
+      }
+      if (ausgabe) ausgabe.innerHTML += `<div>${text}</div>`;
+    }
+    this._ladenBald();
+  }
+
+  async _aktion(el) {
+    const a = el.dataset.aktion;
+    const id = el.dataset.id;
+    if (a === "aktualisieren") {
+      el.classList.add("dreht");
+      const r = await this._dienst("aktualisieren", {});
+      if (r && r.status) this._meldung(`Fertig: ${r.dokumente ?? 0} Dokumente, ${r.leistungen ?? 0} Leistungen${(r.meldungen || []).length ? ` – ${r.meldungen.join("; ")}` : ""}.`);
+      el.classList.remove("dreht");
+      return;
+    }
+    if (a === "zu-hochladen") { this._tab = "dokumente"; this._render(); this.shadowRoot.querySelector(".ablage")?.scrollIntoView({ behavior: "smooth", block: "center" }); return; }
+    if (a === "suche-leeren") { this._suche = ""; this._render(); return; }
+    if (a === "aufklappen") { if (this._offen.has(id)) this._offen.delete(id); else this._offen.add(id); this._render(); return; }
+    if (a === "mehr") { this._filter.seiten += 1; this._render(); return; }
+    if (a === "gehe") {
+      this._tab = el.dataset.tab || this._tab;
+      if (id) this._offen.add(id);
+      if (el.dataset.text !== undefined) { this._filter.text = el.dataset.text; this._filter.bereich = el.dataset.bereich || ""; this._filter.jahr = ""; this._filter.seiten = 1; }
+      if (el.dataset.leeren) this._suche = "";
+      this._render();
+      const ziel = id ? this.shadowRoot.querySelector(`[data-anker="${CSS.escape(id)}"]`) : null;
+      (ziel || this.shadowRoot.querySelector(".tabs"))?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    if (a === "datei-oeffnen") {
+      try {
+        const r = await this._hass.callWS({ type: "auth/sign_path", path: `/api/${DOMAIN}/datei/${encodeURIComponent(el.dataset.name)}`, expires: 300 });
+        window.open(r.path, "_blank", "noopener");
+      } catch (err) { this._meldung(`Fehler: ${err?.message || err}`); }
+      return;
+    }
+    if (a === "dok-aus") { await this._dienst("dokument_entfernen", { dokument: el.dataset.dok, ausblenden: el.dataset.wert === "1" }); return; }
+    if (a === "an-paperless") {
+      const r = await this._dienst("an_paperless_senden", { dokument: el.dataset.dok });
+      if (r) this._meldung(r.ok ? "An Paperless gesendet – Paperless verarbeitet die Datei jetzt." : `Nicht gesendet: ${r.fehler}`);
+      return;
+    }
+    if (a === "dok-person") {
+      const sel = this.shadowRoot.querySelector(`select[data-dokperson="${CSS.escape(el.dataset.dok)}"]`);
+      await this._dienst("dokument_zuordnen", { dokument: el.dataset.dok, person: sel?.value || "" });
+      return;
+    }
+    if (a === "km-loeschen") { if (confirm("Eigene Krankmeldung löschen?")) await this._dienst("krankmeldung_loeschen", { id }); return; }
+    if (a === "komm-loeschen") { if (confirm("Eigenen Eintrag löschen?")) await this._dienst("kommunikation_loeschen", { id }); return; }
+    if (a === "person-loeschen") { if (confirm("Eigene Angaben dieser Person löschen?")) await this._dienst("person_speichern", { person: id, loeschen: true }); return; }
+    if (a === "csv") { this._csv(); return; }
+    if (a === "drucken") { this._drucken(); return; }
+  }
+
+  async _formular(f) {
+    const art = f.dataset.form;
+    const w = (n) => { const el = f.querySelector(`[name="${n}"]`); if (!el) return undefined; return el.type === "checkbox" ? el.checked : el.value.trim(); };
+    if (art === "medikament") {
+      const r = await this._dienst("medikament_speichern", { medikament: f.dataset.id, anwendung: w("anwendung") || "", gruppe_name: w("gruppe_name") || "", icd: w("icd") || "", notiz: w("notiz") || "", ausgeblendet: !!w("ausgeblendet") });
+      if (r) this._meldung("Gespeichert.");
+    } else if (art === "erkrankung") {
+      const r = await this._dienst("erkrankung_speichern", { person: f.dataset.person, icd: f.dataset.id, name: w("name") || "", notiz: w("notiz") || "", ausgeblendet: !!w("ausgeblendet") });
+      if (r) this._meldung("Gespeichert.");
+    } else if (art === "krankmeldung") {
+      if (!w("von")) return this._meldung("Bitte den ersten Tag angeben.");
+      const daten = { von: w("von"), art: w("art") || "erst", arbeitsunfall: !!w("arbeitsunfall") };
+      for (const n of ["bis", "diagnose", "notiz", "person"]) if (w(n)) daten[n] = w(n);
+      if (f.dataset.id) daten.id = f.dataset.id;
+      if (await this._dienst("krankmeldung_speichern", daten)) { this._meldung("Krankmeldung gespeichert."); f.reset(); }
+    } else if (art === "kommunikation") {
+      if (!w("datum")) return this._meldung("Bitte ein Datum angeben.");
+      const daten = { datum: w("datum"), richtung: w("richtung") || "ausgang", kanal: w("kanal") || "telefon" };
+      for (const n of ["grund", "betreff", "notiz", "person"]) if (w(n)) daten[n] = w(n);
+      if (await this._dienst("kommunikation_speichern", daten)) { this._meldung("Eintrag gespeichert."); f.reset(); }
+    } else if (art === "person") {
+      const daten = {};
+      if (f.dataset.id) daten.person = f.dataset.id;
+      for (const n of ["name", "person_entity", "farbe", "notiz", "kasse"]) { const v = w(n); if (v !== undefined) daten[n] = v || ""; }
+      const ziel = w("zusammenfuehren_in");
+      if (ziel !== undefined) daten.zusammenfuehren_in = ziel || "";
+      if (!f.dataset.id && !daten.name) return this._meldung("Bitte einen Namen angeben.");
+      if (await this._dienst("person_speichern", daten)) this._meldung(f.dataset.id ? "Gespeichert." : "Person angelegt.");
+    }
+    return undefined;
+  }
+
+  // ------------------------------------------------------------------ Bausteine
+
+  _kachel(titel, wert, unter = "", icon = "", aktion = "") {
+    return `<div class="kachel${aktion ? " klickbar" : ""}"${aktion}>${icon ? `<ha-icon icon="${icon}"></ha-icon>` : ""}<div class="k-titel">${esc(titel)}</div><div class="k-wert">${wert}</div>${unter ? `<div class="k-unter">${unter}</div>` : ""}</div>`;
+  }
+
+  _chip(text, icon = "", klasse = "") {
+    return `<span class="chip ${klasse}">${icon ? `<ha-icon icon="${icon}"></ha-icon>` : ""}${esc(text)}</span>`;
+  }
+
+  _bChip(b) { return `<span class="bchip"><i style="background:${this._bFarbe(b)}"></i><ha-icon icon="${this._bIcon(b)}"></ha-icon>${esc(this._bName(b, true))}</span>`; }
+
+  _status(art, text, icon) {
+    const f = { gut: STATUS.gut, pruefen: STATUS.ernst, warnung: STATUS.warnung, kritisch: STATUS.kritisch, info: "var(--ink2)" }[art] || "var(--ink2)";
+    return `<span class="status" style="--f:${f}"><ha-icon icon="${icon}"></ha-icon>${esc(text)}</span>`;
+  }
+
+  _legende(eintraege, linie = false) {
+    return `<div class="legende">${eintraege.map(([name, farbe]) => `<span><i class="${linie ? "linie" : ""}" style="background:${farbe}"></i>${esc(name)}</span>`).join("")}</div>`;
+  }
+
+  _tabelle(kopf, zeilen, titel = "Tabelle") {
+    if (!zeilen.length) return "";
+    return `<details class="tabelle"><summary>${esc(titel)}</summary><div class="tab-scroll"><table><thead><tr>${kopf.map((k, i) => `<th class="${i ? "zahl" : ""}">${esc(k)}</th>`).join("")}</tr></thead><tbody>${zeilen.map((z) => `<tr>${z.map((x, i) => `<td class="${i ? "zahl" : ""}">${x}</td>`).join("")}</tr>`).join("")}</tbody></table></div></details>`;
+  }
+
+  _karte(titel, inhalt, unter = "", anker = "", voll = false) {
+    if (!inhalt) return "";
+    return `<section class="diagrammkarte${voll ? " voll" : ""}"${anker ? ` data-anker="${esc(anker)}"` : ""}><h4>${esc(titel)}</h4>${unter ? `<div class="klein">${unter}</div>` : ""}${inhalt}</section>`;
+  }
+
+  get _w() { return Math.max(260, Math.min(this._breite - 36, 1100)); }
+  get _wHalb() { return this._breite > 900 ? Math.floor((this._w - 16) / 2) : this._w; }
+
+  _achse(max) {
+    if (!max || max <= 0) return { max: 1, schritte: [0, 1] };
+    const roh = max / 4;
+    const p = 10 ** Math.floor(Math.log10(roh));
+    const s = (p >= 10 ? [1, 2, 2.5, 5, 10] : [1, 2, 5, 10]).map((x) => x * p).find((x) => x >= roh) || roh;
+    const schritt = max <= 4 ? 1 : s;
+    const oben = Math.ceil(max / schritt) * schritt;
+    const schritte = [];
+    for (let v = 0; v <= oben + 1e-9; v += schritt) schritte.push(v);
+    return { max: oben, schritte };
+  }
+
+  /** Säulen (gestapelt). reihen: [{name, farbe, werte[]}]; fmt formatiert Werte. */
+  _saeulen({ labels, reihen, breite = this._w, hoehe = 220, fmt = (v) => fmtZahl(v, 1), achsFmt = null, summeZeigen = true, tipZusatz = null }) {
+    const W = breite; const links = 44; const rechts = 8; const oben = 18; const unten = 26;
+    const H = hoehe; const ih = H - oben - unten; const iw = W - links - rechts;
+    const summen = labels.map((_, i) => reihen.reduce((a, r) => a + (r.werte[i] || 0), 0));
+    if (!summen.some((x) => x > 0)) return `<div class="leer klein">Keine Werte</div>`;
+    const ax = this._achse(Math.max(...summen, 0));
+    const band = iw / Math.max(labels.length, 1);
+    const bw = Math.max(3, Math.min(24, band * 0.62));
+    const y = (v) => oben + ih - (v / ax.max) * ih;
+    const af = achsFmt || fmt;
+    let s = `<svg class="diagramm" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img">`;
+    for (const t of ax.schritte) s += `<line x1="${links}" x2="${W - rechts}" y1="${y(t)}" y2="${y(t)}" class="gitter"/><text x="${links - 6}" y="${y(t) + 4}" class="achse" text-anchor="end">${esc(af(t))}</text>`;
+    s += `<line x1="${links}" x2="${W - rechts}" y1="${y(0)}" y2="${y(0)}" class="basis"/>`;
+    const labelSchritt = Math.ceil(labels.length / Math.max(1, Math.floor(iw / 44)));
+    const wertSchritt = band < 34 ? Math.ceil(34 / band) : 1;
+    let maxI = 0;
+    summen.forEach((v, i) => { if (v > summen[maxI]) maxI = i; });
+    labels.forEach((lab, i) => {
+      const x = links + band * i + (band - bw) / 2;
+      let basis = 0;
+      const sichtbar = reihen.filter((r) => (r.werte[i] || 0) > 0);
+      sichtbar.forEach((r, j) => {
+        const v = r.werte[i] || 0;
+        const luecke = j > 0 ? 2 : 0;
+        const y0 = y(basis) - luecke; const y1 = y(basis + v);
+        const h = Math.max(0, y0 - y1);
+        const oberstes = j === sichtbar.length - 1;
+        if (oberstes && h > 4) {
+          const r4 = Math.min(4, bw / 2);
+          s += `<path d="M${x},${y0} V${y1 + r4} Q${x},${y1} ${x + r4},${y1} H${x + bw - r4} Q${x + bw},${y1} ${x + bw},${y1 + r4} V${y0} Z" fill="${r.farbe}"/>`;
+        } else if (h > 0) {
+          s += `<rect x="${x}" y="${y1}" width="${bw}" height="${h}" fill="${r.farbe}"/>`;
+        }
+        basis += v;
+      });
+      const beschriften = summeZeigen && summen[i] > 0 && (i % wertSchritt === 0 || i === maxI) && (labels.length <= 16 || i === maxI || i === labels.length - 1);
+      if (beschriften) s += `<text x="${x + bw / 2}" y="${y(summen[i]) - 5}" class="wert" text-anchor="middle">${esc(fmt(summen[i]))}</text>`;
+      if (i % labelSchritt === 0) s += `<text x="${x + bw / 2}" y="${H - 8}" class="achse" text-anchor="middle">${esc(lab)}</text>`;
+      const zeilen = sichtbar.slice().reverse().map((r) => `<div class="tz"><i style="background:${r.farbe}"></i><b>${esc(fmt(r.werte[i]))}</b> ${esc(r.name)}</div>`).join("");
+      const tip = `<div class="tk">${esc(lab)}</div>${zeilen}${reihen.length > 1 ? `<div class="tz summe"><b>${esc(fmt(summen[i]))}</b> zusammen</div>` : ""}${tipZusatz ? tipZusatz(i) : ""}`;
+      s += `<rect x="${links + band * i}" y="${oben}" width="${band}" height="${ih}" fill="transparent" tabindex="0" data-tip="${esc(tip)}"/>`;
+    });
+    return s + "</svg>";
+  }
+
+  /** Waagerechte Balken, nach Größe sortiert übergeben. zeilen: [{name, wert, farbe?, tip?}] */
+  _balken(zeilen, { breite = this._w, fmt = (v) => fmtZahl(v, 1), nameBreite = 170, max = null } = {}) {
+    if (!zeilen.length) return `<div class="leer klein">Keine Werte</div>`;
+    const W = breite; const zh = 28; const H = zeilen.length * zh + 6;
+    const links = Math.min(nameBreite, W * 0.45); const rechts = 56;
+    const m = max || Math.max(...zeilen.map((z) => z.wert), 1);
+    const iw = W - links - rechts;
+    let s = `<svg class="diagramm" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img">`;
+    zeilen.forEach((z, i) => {
+      const y = 3 + i * zh; const bh = 16; const b = Math.max(2, (z.wert / m) * iw);
+      const name = z.name.length > 30 ? `${z.name.slice(0, 29)}…` : z.name;
+      const f = z.farbe || this._farben[0];
+      s += `<text x="${links - 8}" y="${y + bh / 2 + 6}" class="achse" text-anchor="end">${esc(name)}</text>`;
+      if (b > 4) s += `<path d="M${links},${y + 4} H${links + b - 4} Q${links + b},${y + 4} ${links + b},${y + 8} V${y + bh} Q${links + b},${y + bh + 4} ${links + b - 4},${y + bh + 4} H${links} Z" fill="${f}"/>`;
+      else s += `<rect x="${links}" y="${y + 4}" width="${b}" height="${bh}" fill="${f}"/>`;
+      s += `<text x="${links + b + 6}" y="${y + bh / 2 + 6}" class="wert">${esc(fmt(z.wert))}</text>`;
+      s += `<rect x="0" y="${y}" width="${W}" height="${zh}" fill="transparent" tabindex="0" data-tip="${esc(z.tip || `<div class="tk">${esc(z.name)}</div><div class="tz"><b>${esc(fmt(z.wert))}</b></div>`)}"/>`;
+    });
+    return s + "</svg>";
+  }
+
+  /** Linien über die Zeit. reihen: [{name, farbe, punkte:[{datum, wert, text}]}]; stufen = Treppenlinie */
+  _linien({ reihen, breite = this._w, hoehe = 200, einheit = "", stufen = false, nullBasis = true }) {
+    const alle = reihen.flatMap((r) => r.punkte);
+    if (!alle.length) return "";
+    const W = breite; const links = 52; const rechts = 14; const oben = 14; const unten = 26;
+    const H = hoehe; const ih = H - oben - unten; const iw = W - links - rechts;
+    const t = (p) => new Date(p.datum).getTime();
+    let t0 = Math.min(...alle.map(t)); let t1 = Math.max(...alle.map(t));
+    if (t1 - t0 < 86400000 * 60) { t0 -= 86400000 * 30; t1 += 86400000 * 30; }
+    const hi = Math.max(...alle.map((p) => p.wert));
+    const lo = nullBasis ? 0 : Math.min(...alle.map((p) => p.wert));
+    const ax = this._achse(Math.max(hi - lo, 1));
+    const yv = (v) => oben + ih - ((v - lo) / ax.max) * ih;
+    const xt = (ms) => links + ((ms - t0) / Math.max(t1 - t0, 1)) * iw;
+    let s = `<svg class="diagramm" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img">`;
+    for (const st of ax.schritte) s += `<line x1="${links}" x2="${W - rechts}" y1="${yv(lo + st)}" y2="${yv(lo + st)}" class="gitter"/><text x="${links - 6}" y="${yv(lo + st) + 4}" class="achse" text-anchor="end">${esc(fmtZahl(lo + st, 1))}${esc(einheit)}</text>`;
+    const j0 = new Date(t0).getFullYear(); const j1 = new Date(t1).getFullYear();
+    const jSchritt = Math.max(1, Math.ceil((j1 - j0 + 1) / Math.max(1, Math.floor(iw / 50))));
+    for (let j = j0; j <= j1 + 1; j += 1) {
+      const ms = new Date(`${j}-01-01`).getTime();
+      if (ms < t0 || ms > t1) continue;
+      s += `<line x1="${xt(ms)}" x2="${xt(ms)}" y1="${oben}" y2="${oben + ih}" class="gitter"/>`;
+      if ((j - j0) % jSchritt === 0) s += `<text x="${xt(ms)}" y="${H - 8}" class="achse" text-anchor="middle">${j}</text>`;
+    }
+    s += `<line x1="${links}" x2="${W - rechts}" y1="${yv(lo)}" y2="${yv(lo)}" class="basis"/>`;
+    reihen.forEach((r) => {
+      const pk = r.punkte.slice().sort((a, b) => t(a) - t(b));
+      if (pk.length > 1) {
+        let pfad = "";
+        pk.forEach((p, i) => {
+          if (!i) pfad += `M${xt(t(p))},${yv(p.wert)}`;
+          else if (stufen) pfad += ` H${xt(t(p))} V${yv(p.wert)}`;
+          else pfad += ` L${xt(t(p))},${yv(p.wert)}`;
+        });
+        s += `<path d="${pfad}" fill="none" stroke="${r.farbe}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+      }
+      pk.forEach((p) => {
+        s += `<circle cx="${xt(t(p))}" cy="${yv(p.wert)}" r="4.5" fill="${r.farbe}" class="ring"/>`;
+        s += `<circle cx="${xt(t(p))}" cy="${yv(p.wert)}" r="12" fill="transparent" tabindex="0" data-tip="${esc(`<div class="tk">${datum(p.datum)}</div><div class="tz"><i class="linie" style="background:${r.farbe}"></i><b>${esc(p.text || fmtZahl(p.wert, 1) + einheit)}</b> ${esc(r.name)}</div>`)}"/>`;
+      });
+    });
+    return s + "</svg>";
+  }
+
+  /** Wärmebild Monat × Jahr (eine Farbe, hell → dunkel). werte: {"2024-03": n} */
+  _waermebild(werte, { breite = this._w, einheit = "" } = {}) {
+    const jahre = [...new Set(Object.keys(werte).map((k) => k.slice(0, 4)))].sort();
+    if (!jahre.length) return `<div class="leer klein">Keine Werte</div>`;
+    const W = breite; const links = 40; const oben = 18; const zh = 20;
+    const H = oben + jahre.length * (zh + 2) + 4;
+    const zw = Math.max(10, Math.min(46, (W - links - 6) / 12 - 2));
+    const max = Math.max(...Object.values(werte), 1);
+    const stufen = this._dunkel ? BLAU.slice(3, 13).reverse() : BLAU.slice(1, 12);
+    let s = `<svg class="diagramm" width="${Math.min(W, links + 12 * (zw + 2) + 6)}" height="${H}" role="img">`;
+    MONATE.forEach((m, i) => { s += `<text x="${links + i * (zw + 2) + zw / 2}" y="12" class="achse" text-anchor="middle">${zw < 22 ? m[0] : m}</text>`; });
+    jahre.forEach((j, r) => {
+      const y = oben + r * (zh + 2);
+      s += `<text x="${links - 6}" y="${y + zh / 2 + 4}" class="achse" text-anchor="end">${j}</text>`;
+      for (let m = 1; m <= 12; m += 1) {
+        const k = `${j}-${String(m).padStart(2, "0")}`;
+        const v = werte[k] || 0;
+        const x = links + (m - 1) * (zw + 2);
+        const f = v ? stufen[Math.min(stufen.length - 1, Math.round((v / max) * (stufen.length - 1)))] : "var(--leerfeld)";
+        s += `<rect x="${x}" y="${y}" width="${zw}" height="${zh}" rx="3" fill="${f}" tabindex="0" data-tip="${esc(`<div class="tk">${MONATE[m - 1]} ${j}</div><div class="tz"><b>${fmtZahl(v, 1)}</b> ${esc(einheit)}</div>`)}"/>`;
+      }
+    });
+    s += "</svg>";
+    return s + `<div class="skala"><span>0</span>${stufen.map((f) => `<i style="background:${f}"></i>`).join("")}<span>${fmtZahl(max, 0)} ${esc(einheit)}</span></div>`;
+  }
+
+  /** Zeitstrahl: je Zeile ein Zeitraum (von–bis) mit Punkten. zeilen: [{name, von, bis, punkte:[iso], farbe, tip}] */
+  _zeitstrahl(zeilen, { breite = this._w, nameBreite = 190, bis = null } = {}) {
+    if (!zeilen.length) return `<div class="leer klein">Keine Einträge</div>`;
+    const W = breite; const zh = 24; const oben = 18; const H = oben + zeilen.length * zh + 22;
+    const links = Math.min(nameBreite, W * 0.4); const rechts = 12; const iw = W - links - rechts;
+    const ms = (iso) => new Date(String(iso).slice(0, 10)).getTime();
+    const alle = zeilen.flatMap((z) => [z.von, z.bis, ...(z.punkte || [])]).filter(Boolean).map(ms);
+    const t0 = new Date(`${new Date(Math.min(...alle)).getFullYear()}-01-01`).getTime();
+    const t1 = Math.max(...alle, bis ? ms(bis) : 0) + 86400000 * 20;
+    const x = (t) => links + ((t - t0) / Math.max(t1 - t0, 1)) * iw;
+    let s = `<svg class="diagramm" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img">`;
+    const j0 = new Date(t0).getFullYear(); const j1 = new Date(t1).getFullYear();
+    const jSchritt = Math.max(1, Math.ceil((j1 - j0 + 1) / Math.max(1, Math.floor(iw / 46))));
+    for (let j = j0; j <= j1; j += 1) {
+      const xj = x(new Date(`${j}-01-01`).getTime());
+      s += `<line x1="${xj}" x2="${xj}" y1="${oben - 4}" y2="${H - 20}" class="gitter"/>`;
+      if ((j - j0) % jSchritt === 0) s += `<text x="${xj + 3}" y="${H - 6}" class="achse">${j}</text>`;
+    }
+    zeilen.forEach((z, i) => {
+      const y = oben + i * zh + zh / 2;
+      const name = z.name.length > 28 ? `${z.name.slice(0, 27)}…` : z.name;
+      s += `<text x="${links - 8}" y="${y + 4}" class="achse" text-anchor="end">${esc(name)}</text>`;
+      const a = x(ms(z.von)); const b = Math.max(a + 3, x(ms(z.bis || z.von)));
+      s += `<rect x="${a}" y="${y - 3}" width="${b - a}" height="6" rx="3" fill="${z.farbe}" fill-opacity="${z.blass ? 0.3 : 0.55}"/>`;
+      (z.punkte || []).forEach((p) => { s += `<circle cx="${x(ms(p))}" cy="${y}" r="4" fill="${z.farbe}" class="ring"/>`; });
+      s += `<rect x="0" y="${y - zh / 2}" width="${W}" height="${zh}" fill="transparent" tabindex="0" data-tip="${esc(z.tip || `<div class="tk">${esc(z.name)}</div><div class="tz">${zeitraum(z.von, z.bis)}</div>`)}"/>`;
+    });
+    return s + "</svg>";
+  }
+
+  /** Bonusheft-Kette: ein Kästchen je Kalenderjahr */
+  _kette(kette) {
+    if (!kette?.length) return "";
+    const farbe = { ja: STATUS.gut, nein: STATUS.kritisch, offen: "var(--akzent)", unbekannt: this._grau };
+    const text = { ja: "Kontrolle", nein: "keine Kontrolle", offen: "noch offen", unbekannt: "keine Daten" };
+    const icon = { ja: "mdi:check", nein: "mdi:close", offen: "mdi:clock-outline", unbekannt: "mdi:minus" };
+    return `<div class="kette">${kette.map((k) => `<div class="glied" tabindex="0" data-tip="${esc(`<div class="tk">${k.jahr}</div><div class="tz">${text[k.zustand]}${k.datum ? ` am ${datum(k.datum)}` : ""}</div>`)}"><span style="--f:${farbe[k.zustand]}"><ha-icon icon="${icon[k.zustand]}"></ha-icon></span><small>${String(k.jahr).slice(2)}</small></div>`).join("")}</div>
+      <div class="legende">${Object.keys(text).map((z) => `<span><i style="background:${farbe[z]}"></i>${text[z]}</span>`).join("")}</div>`;
+  }
+
+  // ------------------------------------------------------------------ Suche
+
+  _zeileText(z) {
+    if (z.__t) return z.__t;
+    const teile = [this._bName(z.b), this._bName(z.b, true), datum(z.d), datum(z.von), datum(z.bis), datum(z.vo), datum(z.ab), z.d,
+      this._erbName(z.e, true), this._erb(z.e)?.ort, this._erbName(z.v, true),
+      ...(z.dg || []).flatMap((d) => [d[0], d[3], this._icdText(d[0])]),
+      ...(z.l || []).flatMap((l) => [l.t, l.code, l.gruppe_name]),
+      ...(z.am || []).flatMap((m) => [m.n, m.pzn, m.w, m.st, m.dos])];
+    Object.defineProperty(z, "__t", { value: norm(teile.filter(Boolean).join(" | ")), enumerable: false });
+    return z.__t;
+  }
+
+  _treffer(text, q) { return q.split(/\s+/).filter(Boolean).every((w) => text.includes(w)); }
+
+  _suchergebnis() {
+    const q = norm(this._suche);
+    if (q.length < 2) return `<div class="klein">Mindestens zwei Zeichen eingeben.</div>`;
+    const a = this._a;
+    const gruppen = [];
+    const zeilen = this._zeilen().filter((z) => this._treffer(this._zeileText(z), q));
+    if (zeilen.length) {
+      gruppen.push(["Leistungen", zeilen.length, zeilen.slice(0, 6).map((z) => `<button class="treffer" data-aktion="gehe" data-tab="leistungen" data-text="${esc(this._suche)}" data-leeren="1"><span class="t-datum">${datum(z.d)}</span>${this._bChip(z.b)}<span>${esc(this._zeileKurz(z))}</span></button>`).join("")
+        + (zeilen.length > 6 ? `<button class="treffer mehr" data-aktion="gehe" data-tab="leistungen" data-text="${esc(this._suche)}" data-leeren="1">alle ${zeilen.length} in „Leistungen“ zeigen</button>` : "")]);
+    }
+    const erk = (a.erkrankungen || []).filter((e) => this._treffer(norm([e.name, e.icd, ...(e.codes || []).flatMap((c) => [c.icd, c.t])].join(" ")), q));
+    if (erk.length) gruppen.push(["Erkrankungen", erk.length, erk.slice(0, 6).map((e) => `<button class="treffer" data-aktion="gehe" data-tab="erkrankungen" data-id="e:${esc(e.icd)}" data-leeren="1"><b>${esc(e.icd)}</b><span>${esc(e.name)}</span><span class="klein">seit ${datum(e.erstmals)}</span></button>`).join("")]);
+    const med = (a.medikamente || []).filter((m) => this._treffer(norm([m.name, m.wirkstoff, m.gruppe_name, m.anwendung, ...(m.produkte || []).map((p) => p.name), ...(m.pzn || [])].join(" ")), q));
+    if (med.length) gruppen.push(["Medikamente", med.length, med.slice(0, 6).map((m) => `<button class="treffer" data-aktion="gehe" data-tab="medikamente" data-id="m:${esc(m.key)}" data-leeren="1"><b>${esc(m.name)}</b><span>${esc(m.gruppe_name)}</span><span class="klein">zuletzt ${datum(m.letztes)}</span></button>`).join("")]);
+    const aerzte = (a.aerzte || []).filter((x) => this._treffer(norm([x.name, x.fach_name, x.ort, x.typ, x.zusatz].join(" ")), q));
+    if (aerzte.length) gruppen.push(["Ärzte & Einrichtungen", aerzte.length, aerzte.slice(0, 6).map((x) => `<button class="treffer" data-aktion="gehe" data-tab="aerzte" data-id="a:${esc(x.key)}" data-leeren="1"><b>${esc(x.name)}</b><span>${esc(x.fach_name || x.typ || "")}</span><span class="klein">zuletzt ${datum(x.letzter)}</span></button>`).join("")]);
+    const km = ((a.krankmeldungen || {}).liste || []).filter((k) => this._treffer(norm([datum(k.von), datum(k.bis), k.von, ...(k.diagnosen || []).map((d) => d.icd), k.notiz].join(" ")), q));
+    if (km.length) gruppen.push(["Krankmeldungen", km.length, km.slice(0, 6).map((k) => `<button class="treffer" data-aktion="gehe" data-tab="krankmeldungen" data-leeren="1"><span class="t-datum">${zeitraum(k.von, k.bis)}</span><span>${tage(k.tage)}</span><span class="klein">${esc((k.diagnosen || []).map((d) => d.icd).join(", "))}</span></button>`).join("")]);
+    const komm = this._komm().filter((c) => this._treffer(norm([c.betreff, c.notiz, c.auszug, c.von, this._d.wissen?.gruende?.[c.grund], datum(c.datum)].join(" ")), q));
+    if (komm.length) gruppen.push(["Kommunikation", komm.length, komm.slice(0, 6).map((c) => `<button class="treffer" data-aktion="gehe" data-tab="kommunikation" data-id="c:${esc(c.id)}" data-leeren="1"><span class="t-datum">${datum(c.datum)}</span><span>${esc(c.betreff)}</span></button>`).join("")]);
+    const dok = this._doks().filter((x) => this._treffer(norm([x.titel, x.art_name, datum(x.datenstand)].join(" ")), q));
+    if (dok.length) gruppen.push(["Dokumente", dok.length, dok.slice(0, 4).map((x) => `<button class="treffer" data-aktion="gehe" data-tab="dokumente" data-leeren="1"><span>${esc(x.titel)}</span><span class="klein">${esc(x.art_name)}</span></button>`).join("")]);
+    if (!gruppen.length) return `<div class="klein">Nichts gefunden für „${esc(this._suche)}“.</div>`;
+    return `<div class="such-gruppen">${gruppen.map(([t, n, html]) => `<div class="such-gruppe"><div class="sg-kopf">${esc(t)} <span class="klein">${n}</span></div>${html}</div>`).join("")}</div>`;
+  }
+
+  _zeileKurz(z) {
+    if (z.b === "arznei") return [(z.am || []).map((m) => m.n).join(", "), z.v ? `von ${this._erbName(z.v)}` : ""].filter(Boolean).join(" – ");
+    if (z.b === "hilfsmittel") return [(z.l || []).map((l) => l.gruppe_name || l.code).join(", "), this._erbName(z.e)].filter(Boolean).join(" – ");
+    if (z.b === "zahn") return [this._erbName(z.e), (z.l || []).slice(0, 2).map((l) => l.t).join(", ")].filter(Boolean).join(" – ");
+    return [this._erbName(z.e, true), (z.dg || []).slice(0, 4).map((d) => d[0]).join(", ")].filter(Boolean).join(" – ");
+  }
+
+  _komm() {
+    const k = this._d?.kommunikation || [];
+    return this._person === "alle" ? k : k.filter((c) => !c.person || c.person === this._person);
+  }
+
+  _doks() {
+    const d = this._d?.dokumente || [];
+    return this._person === "alle" ? d : d.filter((x) => !x.person || x.person === this._person);
+  }
+
+  // ------------------------------------------------------------------ Tab: Übersicht
+
+  _tab_uebersicht() {
+    const a = this._a; const k = this._kpi;
+    const au = (a.krankmeldungen || {}).gesamt || {};
+    const zahn = a.zahn || {};
+    const gehe = (tab) => ` data-aktion="gehe" data-tab="${tab}" tabindex="0"`;
+    const kacheln = [
+      this._kachel("Leistungen", fmtZahl(k.leistungen, 0), k.beginn ? `${datum(k.beginn)} – ${datum(k.ende)}` : "", "mdi:format-list-bulleted", gehe("leistungen")),
+      this._kachel("Arztbesuche", fmtZahl(k.faelle, 0), `Behandlungsfälle · ${fmtZahl(k.aerzte, 0)} Praxen`, "mdi:stethoscope", gehe("aerzte")),
+      this._kachel("Rezepte", fmtZahl(k.rezepte, 0), `${fmtZahl(k.packungen, 1)} Packungen`, "mdi:prescription", gehe("medikamente")),
+      this._kachel("Medikamente aktuell", fmtZahl(k.medikamente_aktuell, 0), `${fmtZahl(k.dauermedikamente, 0)} dauerhaft · ${fmtZahl(k.medikamente, 0)} insgesamt`, "mdi:pill", gehe("medikamente")),
+      this._kachel("Erkrankungen aktuell", fmtZahl(k.erkrankungen_aktuell, 0), `${fmtZahl(k.erkrankungen_dauerhaft, 0)} dauerhaft · ${fmtZahl(k.erkrankungen, 0)} insgesamt`, "mdi:clipboard-pulse-outline", gehe("erkrankungen")),
+      this._kachel(`Krankheitstage ${heuteIso().slice(0, 4)}`, fmtZahl(au.dieses_jahr, 0), `${fmtZahl(au.dieses_jahr_arbeitstage, 0)} Arbeitstage · Vorjahr ${fmtZahl(au.letztes_jahr, 0)}`, "mdi:bed-outline", gehe("krankmeldungen")),
+      zahn.termine ? this._kachel("Zuschuss Zahnersatz", `${zahn.prozent_2026} %`, `ab 2027: ${zahn.prozent_2027} % · letzte Kontrolle ${datum(zahn.letzte_kontrolle)}`, "mdi:tooth-outline", gehe("zahn")) : "",
+      this._kachel("Datenstand", datum(k.datenstand), k.datenstand ? "Leistungsauskunft der Kasse" : "noch keine Auskunft", "mdi:calendar-sync", gehe("dokumente")),
+    ].join("");
+    const hinweise = (a.hinweise || []).map((h) => this._hinweis(h)).join("");
+    return `<div class="kacheln">${kacheln}</div>
+      ${this._personenUebersicht()}
+      ${hinweise ? `<h3>Hinweise</h3>${hinweise}` : ""}
+      <div class="raster">
+        <section class="box">${this._letztesRezept()}</section>
+        <section class="box">${this._naechsteRezepte()}</section>
+        <section class="box">${this._letzteBesuche()}</section>
+        <section class="box">${this._aktuelleErkrankungen()}</section>
+      </div>
+      ${this._letzteDosis()}
+      ${this._karte("Leistungen je Jahr", this._diagrammJahre(), "nach Bereich – Zahl der Abrechnungszeilen")}`;
+  }
+
+  _hinweis(h) {
+    const art = { info: "info", pruefen: "pruefen", warnung: "warnung" }[h.art] || "info";
+    return `<div class="hinweis-box ${art}"><ha-icon icon="${esc(h.icon || "mdi:information-outline")}"></ha-icon><div><b>${esc(h.titel)}</b><p>${esc(h.text)}</p>${h.quelle ? this._quelle(h.quelle) : ""}</div></div>`;
+  }
+
+  _personenUebersicht() {
+    const p = this._aktivePersonen;
+    if (this._person !== "alle" || p.length < 2) return "";
+    const jahr = heuteIso().slice(0, 4);
+    const zeilen = p.map((x) => {
+      const a = this._d.auswertung[x.key] || {}; const k = a.kpi || {}; const au = (a.krankmeldungen || {}).gesamt || {};
+      return `<tr class="klickbar" data-person="${esc(x.key)}"><td><i class="punkt" style="background:${this._personFarbe(x.key)}"></i>${esc(x.name)}</td><td class="zahl">${fmtZahl(k.leistungen, 0)}</td><td class="zahl">${fmtZahl(k.medikamente_aktuell, 0)}</td><td class="zahl">${fmtZahl(k.erkrankungen_aktuell, 0)}</td><td class="zahl">${fmtZahl(au.dieses_jahr, 0)}</td><td class="zahl">${k.leistungen ? datum(k.datenstand) : "–"}</td></tr>`;
+    }).join("");
+    return `<h3>Personen</h3><div class="tab-scroll"><table class="liste"><thead><tr><th>Person</th><th class="zahl">Leistungen</th><th class="zahl">Medikamente aktuell</th><th class="zahl">Erkrankungen aktuell</th><th class="zahl">Krankheitstage ${jahr}</th><th class="zahl">Datenstand</th></tr></thead><tbody>${zeilen}</tbody></table></div>`;
+  }
+
+  _letztesRezept() {
+    const z = this._zeilen().find((x) => x.b === "arznei");
+    if (!z) return `<h4>Letztes Rezept</h4><div class="leer klein">Keine Rezepte in den Daten</div>`;
+    const mittel = (z.am || []).map((m) => `<li><b>${esc(m.n)}</b>${m.w || m.st ? ` <span class="klein">${esc([m.w, m.st].filter(Boolean).join(", "))}</span>` : ""}${m.a ? ` · ${fmtZahl(m.a, 1)} Pck.` : ""}${m.dos ? ` · Dosierung ${esc(m.dos)}` : ""}</li>`).join("");
+    return `<h4>Letztes Rezept</h4><div class="gross">${datum(z.vo || z.d)}</div>
+      <ul class="klein-liste">${mittel}</ul>
+      <div class="klein">${z.v ? `verordnet von ${esc(this._erbName(z.v, true))}` : ""}${z.ab ? ` · abgegeben ${datum(z.ab)}` : ""}${z.e ? ` · ${esc(this._erbName(z.e))}` : ""}</div>
+      ${this._person === "alle" && this._aktivePersonen.length > 1 ? `<div class="klein">für ${esc(this._personName(z.p))}</div>` : ""}`;
+  }
+
+  _naechsteRezepte() {
+    const meds = (this._a.medikamente || []).filter((m) => m.naechstes && !m.ausgeblendet).sort((x, y) => x.naechstes.localeCompare(y.naechstes));
+    if (!meds.length) return `<h4>Nächste Rezepte (geschätzt)</h4><div class="leer klein">Keine regelmäßigen Rezepte erkannt</div>`;
+    const heute = heuteIso();
+    return `<h4>Nächste Rezepte (geschätzt)</h4><ul class="termine">${meds.slice(0, 6).map((m) => {
+      const t = tageBis(m.naechstes);
+      const wann = m.naechstes < heute ? `<span class="klein">lag ${datum(m.naechstes)} – nach dem Datenstand, wohl schon verordnet</span>` : `<b>${datum(m.naechstes)}</b> <span class="klein">in ${tage(t)}</span>`;
+      return `<li><button class="link" data-aktion="gehe" data-tab="medikamente" data-id="m:${esc(m.key)}">${esc(m.name)}</button><span>${wann}</span><span class="klein">alle ~${fmtZahl(m.intervall, 0)} Tage</span></li>`;
+    }).join("")}</ul><div class="klein">Aus den bisherigen Abständen; neuere E-Rezepte fehlen in den Daten oft noch.</div>`;
+  }
+
+  _letzteBesuche() {
+    const z = this._zeilen().filter((x) => x.b === "ambulant" || x.b === "zahn" || x.b === "krankenhaus").slice(0, 6);
+    if (!z.length) return `<h4>Letzte Arztbesuche</h4><div class="leer klein">Keine Arztbesuche in den Daten</div>`;
+    return `<h4>Letzte Arztbesuche</h4><ul class="termine">${z.map((x) => `<li><span class="t-datum">${datum(x.von || x.d)}</span><span>${this._bChip(x.b)} ${esc(this._erbName(x.e, true))}</span><span class="klein">${esc((x.dg || []).slice(0, 3).map((d) => d[0]).join(", "))}</span></li>`).join("")}</ul><div class="klein">Bei Ärzten steht der erste Behandlungstag im Quartal.</div>`;
+  }
+
+  _aktuelleErkrankungen() {
+    const e = (this._a.erkrankungen || []).filter((x) => x.aktuell && !x.ausgeblendet && x.status !== "verdacht");
+    if (!e.length) return `<h4>Aktuelle Erkrankungen</h4><div class="leer klein">Keine Diagnosen aus den letzten 12 Monaten</div>`;
+    return `<h4>Aktuelle Erkrankungen</h4><div class="chips">${e.slice(0, 14).map((x) => `<button class="echip" data-aktion="gehe" data-tab="erkrankungen" data-id="e:${esc(x.icd)}"><b>${esc(x.icd)}</b> ${esc(x.name)}${x.status === "dauerhaft" ? ` <ha-icon icon="mdi:infinity"></ha-icon>` : ""}</button>`).join("")}</div><div class="klein">Diagnosen der letzten 12 Monate vor dem Datenstand.</div>`;
+  }
+
+  _letzteDosis() {
+    const liste = (this._a.dosis_aenderungen || []).filter((x) => ["staerke", "tagesdosis"].includes(x.art)).slice(0, 4);
+    if (!liste.length) return "";
+    return `<h3>Letzte Dosisänderungen</h3><div class="dosis-liste">${liste.map((x) => this._dosisZeile(x, true)).join("")}</div>`;
+  }
+
+  _dosisZeile(x, mitName = false) {
+    const pfeil = x.richtung === "erhöht" ? "mdi:arrow-up-bold" : x.richtung === "verringert" ? "mdi:arrow-down-bold" : "mdi:swap-horizontal";
+    const art = { staerke: "Stärke", tagesdosis: "Tagesdosis", verbrauch: "Verbrauch (geschätzt)", parallel: "mehrere Stärken", packung: "Tablettenstärke" }[x.art] || x.art;
+    return `<div class="dosis"><span class="t-datum">${datum(x.datum)}</span><ha-icon icon="${pfeil}"></ha-icon><div>${mitName ? `<button class="link" data-aktion="gehe" data-tab="medikamente" data-id="m:${esc(x.key)}"><b>${esc(x.medikament)}</b></button> · ` : ""}<span>${esc(x.text)}</span> <span class="klein">${esc(art)}${x.verordner ? ` · ${esc(this._erbName(x.verordner))}` : ""}${x.vorher_bis ? ` · vorher bis ${datum(x.vorher_bis)}` : ""}</span></div></div>`;
+  }
+
+  // ------------------------------------------------------------------ Tab: Leistungen (Liste)
+
+  _gefilterteZeilen() {
+    const f = this._filter; const q = norm(f.text);
+    return this._zeilen().filter((z) => (!f.bereich || z.b === f.bereich) && (!f.jahr || String(z.d || "").startsWith(f.jahr))
+      && (!f.quelle || z.qa === f.quelle) && (!q || this._treffer(this._zeileText(z), q)));
+  }
+
+  _tab_leistungen() {
+    const alle = this._zeilen();
+    const f = this._filter;
+    const zaehl = (fn) => { const c = {}; alle.forEach((z) => { const k = fn(z); if (k) c[k] = (c[k] || 0) + 1; }); return c; };
+    const nachB = zaehl((z) => z.b); const nachJ = zaehl((z) => String(z.d || "").slice(0, 4)); const nachQ = zaehl((z) => z.qa);
+    const opt = (wert, text, an) => `<option value="${esc(wert)}" ${an ? "selected" : ""}>${esc(text)}</option>`;
+    const filter = `<div class="filter">
+      <select data-filter="_filter.bereich">${opt("", `Alle Bereiche (${alle.length})`, !f.bereich)}${BEREICH_REIHE.filter((b) => nachB[b]).map((b) => opt(b, `${this._bName(b, true)} (${nachB[b]})`, f.bereich === b)).join("")}</select>
+      <select data-filter="_filter.jahr">${opt("", "Alle Jahre", !f.jahr)}${Object.keys(nachJ).sort().reverse().map((j) => opt(j, `${j} (${nachJ[j]})`, f.jahr === j)).join("")}</select>
+      ${Object.keys(nachQ).length > 1 ? `<select data-filter="_filter.quelle">${opt("", "Alle Quellen", !f.quelle)}${Object.keys(nachQ).map((q) => opt(q, `${QUELLE_ART[q] || q} (${nachQ[q]})`, f.quelle === q)).join("")}</select>` : ""}
+      <input type="search" data-filter="_filter.text" data-fokus="ltext" placeholder="in der Liste filtern …" value="${esc(f.text)}">
+      <button class="knopf flach klein" data-aktion="csv" title="Gefilterte Liste als CSV herunterladen"><ha-icon icon="mdi:file-delimited-outline"></ha-icon><span>CSV</span></button>
+      <button class="knopf flach klein" data-aktion="drucken" title="Gefilterte Liste drucken"><ha-icon icon="mdi:printer-outline"></ha-icon></button>
+    </div>`;
+    const zeilen = this._gefilterteZeilen();
+    const sichtbar = zeilen.slice(0, SEITE_LISTE * f.seiten);
+    let jahr = "";
+    let html = "";
+    for (const z of sichtbar) {
+      const j = String(z.d || "").slice(0, 4);
+      if (j !== jahr) { jahr = j; html += `<div class="jahr-kopf">${esc(j || "ohne Datum")} <span class="klein">${zeilen.filter((x) => String(x.d || "").startsWith(j)).length}</span></div>`; }
+      html += this._leistungZeile(z);
+    }
+    const summe = zeilen.reduce((s, z) => s + (z.bt || 0), 0); const zuz = zeilen.reduce((s, z) => s + (z.zz || 0) + (z.ea || 0), 0);
+    return `${filter}<div class="anzahl-zeile">${zeilen.length} von ${alle.length} Leistungen${summe ? ` · Kosten laut Patientenquittung ${eur(summe)}` : ""}${zuz ? ` · Zuzahlungen ${eur(zuz)}` : ""}</div>
+      <div class="leistungen">${html || `<div class="leer klein">Keine Leistungen für diese Auswahl</div>`}</div>
+      ${zeilen.length > sichtbar.length ? `<div class="mitte"><button class="knopf flach" data-aktion="mehr">${Math.min(SEITE_LISTE, zeilen.length - sichtbar.length)} weitere zeigen (${zeilen.length - sichtbar.length} übrig)</button></div>` : ""}
+      <div class="hinweis">Bei ärztlichen Leistungen steht der Behandlungsfall (erster bis letzter Behandlungstag im Quartal). Die Leistungsauskunft enthält keine Kosten; Beträge kommen aus einer Patientenquittung, wenn vorhanden.</div>`;
+  }
+
+  _leistungZeile(z) {
+    const sicher = this._d?.wissen?.sicherheit || {}; const seite = this._d?.wissen?.seite || {};
+    const kopf = z.b === "arznei" ? (z.am || []).map((m) => m.n).join(", ") : this._erbName(z.e, true);
+    const teile = [];
+    if (z.b === "arznei") {
+      teile.push(`<ul class="klein-liste">${(z.am || []).map((m) => `<li><b>${esc(m.n)}</b>${m.w ? ` · ${esc(m.w)}` : ""}${m.st ? ` ${esc(m.st)}` : ""}${m.a ? ` · ${fmtZahl(m.a, 1)} Pck.` : ""}${m.dos ? ` · ${esc(m.dos)}` : ""}${m.pzn ? ` <span class="klein">PZN ${esc(m.pzn)}</span>` : ""}${m.bt ? ` · ${eur(m.bt)}` : ""}</li>`).join("")}</ul>`);
+      teile.push(`<div class="klein">${z.vo ? `verordnet ${datum(z.vo)}` : ""}${z.v ? ` von ${esc(this._erbName(z.v, true))}` : ""}${z.ab ? ` · abgegeben ${datum(z.ab)}` : ""}${z.e ? ` · ${esc(this._erbName(z.e))}` : ""}</div>`);
+    }
+    if ((z.dg || []).length) {
+      teile.push(`<ul class="diagnosen">${z.dg.map(([c, s, si, t]) => `<li><a class="icd" href="https://gesund.bund.de/icd-code-suche/${esc(c.toLowerCase().replace(".", "-").slice(0, 5))}" target="_blank" rel="noopener">${esc(c)}</a> ${esc(t || this._icdText(c))}${s && s !== "G" ? ` ${this._chip(sicher[s] || s, "", s === "A" ? "aus" : "verdacht")}` : ""}${si ? ` <span class="klein">${esc(seite[si] || si)}</span>` : ""}</li>`).join("")}</ul>`);
+    }
+    if ((z.l || []).length) {
+      teile.push(`<ul class="klein-liste">${z.l.map((l) => `<li>${esc(l.t || l.gruppe_name || "Leistung")}${l.code ? ` <span class="klein">${esc(l.art ? l.art + " " : "")}${esc(l.code)}</span>` : ""}${l.n && l.n !== 1 ? ` · ${fmtZahl(l.n, 1)}×` : ""}</li>`).join("")}</ul>`);
+      if (z.b === "hilfsmittel" && z.v) teile.push(`<div class="klein">verordnet ${datum(z.vo)} von ${esc(this._erbName(z.v, true))}</div>`);
+    }
+    const geld = [z.bt ? `Kosten ${eur(z.bt)}` : "", z.zz ? `Zuzahlung ${eur(z.zz)}` : "", z.ea ? `Eigenanteil ${eur(z.ea)}` : ""].filter(Boolean).join(" · ");
+    const wann = z.b === "arznei" ? datum(z.vo || z.d) : zeitraum(z.von || z.d, z.bis);
+    return `<div class="leistung" data-anker="z:${esc(z.id)}"><div class="l-datum">${wann}</div><div class="l-inhalt">
+      <div class="l-kopf">${this._bChip(z.b)}<b>${esc(kopf)}</b>${z.u ? this._chip("unsicher gelesen", "mdi:alert-outline", "verdacht") : ""}${this._person === "alle" && this._aktivePersonen.length > 1 ? `<span class="klein">${esc(this._personName(z.p))}</span>` : ""}</div>
+      ${teile.join("")}${geld ? `<div class="klein geld">${geld}</div>` : ""}<div class="klein quelle-zeile">${esc(QUELLE_ART[z.qa] || z.qa || "")}</div></div></div>`;
+  }
+
+  _csv() {
+    const zeilen = this._gefilterteZeilen();
+    const sp = (x) => `"${String(x ?? "").replace(/"/g, '""')}"`;
+    const kopf = ["Person", "Bereich", "Datum", "von", "bis", "verordnet", "abgegeben", "Leistungserbringer", "Fachrichtung", "verordnet von", "Diagnosen", "Leistungen", "Arzneimittel", "Kosten", "Zuzahlung", "Eigenanteil", "Quelle"];
+    const text = [kopf.map(sp).join(";"), ...zeilen.map((z) => [this._personName(z.p), this._bName(z.b), z.d, z.von, z.bis, z.vo, z.ab, this._erbName(z.e), this._erb(z.e)?.fach_name, z.v ? this._erbName(z.v) : "",
+      (z.dg || []).map((d) => `${d[0]}${d[1]} ${d[3] || ""}`.trim()).join(" | "), (z.l || []).map((l) => `${l.code || ""} ${l.t || l.gruppe_name || ""}`.trim()).join(" | "),
+      (z.am || []).map((m) => `${m.n} (${m.pzn || ""}) x${m.a || 1}`).join(" | "), z.bt, z.zz, z.ea, QUELLE_ART[z.qa] || z.qa].map(sp).join(";"))].join("\r\n");
+    const blob = new Blob(["﻿" + text], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `leistungen_${heuteIso()}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+
+  _drucken() {
+    const zeilen = this._gefilterteZeilen();
+    const w = window.open("", "_blank");
+    if (!w) return;
+    const html = zeilen.map((z) => `<tr><td>${esc(z.b === "arznei" ? datum(z.vo || z.d) : zeitraum(z.von || z.d, z.bis))}</td><td>${esc(this._bName(z.b, true))}</td><td>${esc(z.b === "arznei" ? (z.am || []).map((m) => m.n).join(", ") : this._erbName(z.e, true))}</td><td>${esc([...(z.dg || []).map((d) => `${d[0]} ${d[3] || ""}`), ...(z.l || []).map((l) => l.t || l.gruppe_name || "")].join("; "))}</td></tr>`).join("");
+    w.document.write(`<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>Leistungen</title><style>body{font:11px system-ui,sans-serif;margin:20px}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ccc;padding:3px 5px;text-align:left;vertical-align:top}h1{font-size:16px}</style></head><body><h1>Leistungen${this._person !== "alle" ? ` – ${esc(this._personName(this._person))}` : ""} (Stand ${datum(this._kpi.datenstand)})</h1><table><thead><tr><th>Datum</th><th>Bereich</th><th>Leistungserbringer / Mittel</th><th>Diagnosen / Leistungen</th></tr></thead><tbody>${html}</tbody></table></body></html>`);
+    w.document.close();
+    w.focus();
+    w.print();
+  }
+
+  // ------------------------------------------------------------------ Tab: Diagramme
+
+  _diagrammJahre(breite = this._w) {
+    const jahre = this._a.jahre || [];
+    if (!jahre.length) return "";
+    const labels = jahre.map((j) => j.jahr);
+    const reihen = BEREICH_REIHE.filter((b) => jahre.some((j) => j[b])).map((b) => ({ name: this._bName(b, true), farbe: this._bFarbe(b), werte: jahre.map((j) => j[b] || 0) }));
+    return this._saeulen({ labels, reihen, breite, fmt: (v) => fmtZahl(v, 0) }) + (reihen.length > 1 ? this._legende(reihen.map((r) => [r.name, r.farbe])) : "")
+      + this._tabelle(["Jahr", ...reihen.map((r) => r.name), "Summe"], labels.map((l, i) => [esc(l), ...reihen.map((r) => fmtZahl(r.werte[i], 0)), fmtZahl(reihen.reduce((s, r) => s + r.werte[i], 0), 0)]));
+  }
+
+  _quartale() {
+    const q = this._a.quartale || [];
+    if (!q.length) return null;
+    const werte = Object.fromEntries(q.map((x) => [x.q, x.faelle]));
+    const [j0, q0] = q[0].q.split("-Q").map(Number);
+    const [j1, q1] = q[q.length - 1].q.split("-Q").map(Number);
+    const labels = []; const w = [];
+    for (let j = j0, n = q0; j < j1 || (j === j1 && n <= q1); n === 4 ? (j += 1, n = 1) : (n += 1)) { labels.push(`${j}-Q${n}`); w.push(werte[`${j}-Q${n}`] || 0); }
+    const start = Math.max(0, labels.length - 32);
+    return { labels: labels.slice(start), werte: w.slice(start) };
+  }
+
+  _tab_diagramme() {
+    const a = this._a; const W = this._wHalb; const f = this._farben;
+    const teile = [];
+    teile.push(this._karte("Leistungen je Jahr", this._diagrammJahre(W), "Abrechnungszeilen nach Bereich"));
+    const q = this._quartale();
+    if (q) teile.push(this._karte("Arztbesuche je Quartal", this._saeulen({ labels: q.labels.map((l) => `${l.slice(5)} ${l.slice(2, 4)}`), reihen: [{ name: "Behandlungsfälle", farbe: f[0], werte: q.werte }], breite: W, fmt: (v) => fmtZahl(v, 0) })
+      + this._tabelle(["Quartal", "Behandlungsfälle"], q.labels.map((l, i) => [esc(l), fmtZahl(q.werte[i], 0)])), "Behandlungsfälle bei Ärzten (eine Praxis je Quartal = ein Fall)"));
+    const saison = a.saison || {};
+    if (Object.values(saison).some((v) => v)) teile.push(this._karte("Arztbesuche nach Monat", this._saeulen({ labels: MONATE, reihen: [{ name: "Behandlungsfälle", farbe: f[0], werte: MONATE.map((_, i) => saison[String(i + 1)] || 0) }], breite: W, fmt: (v) => fmtZahl(v, 0) })
+      + this._tabelle(["Monat", "Behandlungsfälle"], MONATE.map((m, i) => [m, fmtZahl(saison[String(i + 1)] || 0, 0)])), "Beginn der Behandlungsfälle über alle Jahre – zeigt Jahreszeiten mit vielen Arztbesuchen"));
+    if (Object.keys(a.monate || {}).length) teile.push(this._karte("Leistungen je Monat", this._waermebild(a.monate, { breite: W, einheit: "Leistungen" }), "je dunkler, desto mehr Abrechnungszeilen"));
+    const jahre = a.jahre || [];
+    if (jahre.some((j) => j.packungen)) teile.push(this._karte("Packungen je Jahr", this._saeulen({ labels: jahre.map((j) => j.jahr), reihen: [{ name: "Packungen", farbe: f[0], werte: jahre.map((j) => j.packungen || 0) }], breite: W, fmt: (v) => fmtZahl(v, 0) })
+      + this._tabelle(["Jahr", "Rezepte", "Packungen"], jahre.map((j) => [esc(j.jahr), fmtZahl(j.arznei, 0), fmtZahl(j.packungen, 1)])), "abgegebene Arzneimittel-Packungen"));
+    if ((a.atc || []).length) teile.push(this._karte("Medikamente nach Wirkstoffgruppe", this._balken(a.atc.map((x) => ({ name: x.name, wert: x.packungen, tip: `<div class="tk">${esc(x.name)}</div><div class="tz"><b>${fmtZahl(x.packungen, 1)}</b> Packungen</div><div class="tz"><b>${fmtZahl(x.rezepte, 0)}</b> Rezepte</div>` })), { breite: W, fmt: (v) => fmtZahl(v, 0), nameBreite: 220 })
+      + this._tabelle(["Gruppe", "Rezepte", "Packungen"], a.atc.map((x) => [esc(x.name), fmtZahl(x.rezepte, 0), fmtZahl(x.packungen, 1)])), "Packungen je ATC-Hauptgruppe"));
+    teile.push(this._karte("Medikamente im Zeitverlauf", this._medZeitstrahl(this._w), "Balken: erstes bis letztes Rezept · Punkte: einzelne Rezepte", "", true));
+    if ((a.kapitel || []).length) teile.push(this._karte("Erkrankungen nach Bereich (ICD-Kapitel)", this._balken(a.kapitel.map((x) => ({ name: x.name, wert: x.anzahl })), { breite: W, fmt: (v) => fmtZahl(v, 0), nameBreite: 240 })
+      + this._tabelle(["Kapitel", "Erkrankungen"], a.kapitel.map((x) => [`${esc(x.nr)} ${esc(x.name)}`, fmtZahl(x.anzahl, 0)])), "Zahl der Erkrankungen (ICD-Kategorien) je Kapitel"));
+    teile.push(this._karte("Erkrankungen im Zeitverlauf", this._erkZeitstrahl(this._w), "Balken: erste bis letzte Diagnose · Punkte: Quartale mit Diagnose", "", true));
+    if ((a.fachrichtungen || []).length) teile.push(this._karte("Fachrichtungen", this._balken(a.fachrichtungen.filter((x) => x.faelle).map((x) => ({ name: x.name, wert: x.faelle, tip: `<div class="tk">${esc(x.name)}</div><div class="tz"><b>${fmtZahl(x.faelle, 0)}</b> Behandlungsfälle</div><div class="tz"><b>${fmtZahl(x.aerzte, 0)}</b> Praxen</div>` })), { breite: W, fmt: (v) => fmtZahl(v, 0), nameBreite: 220 })
+      + this._tabelle(["Fachrichtung", "Fälle", "Praxen", "Rezepte", "zuletzt"], a.fachrichtungen.map((x) => [esc(x.name), fmtZahl(x.faelle, 0), fmtZahl(x.aerzte, 0), fmtZahl(x.rezepte, 0), datum(x.letzter)])), "Behandlungsfälle je Fachrichtung (aus der Arztnummer)"));
+    const praxen = (a.aerzte || []).filter((x) => x.kontakte).sort((x, y) => y.kontakte - x.kontakte).slice(0, 10);
+    if (praxen.length) teile.push(this._karte("Häufigste Praxen und Einrichtungen", this._balken(praxen.map((x) => ({ name: x.name, wert: x.kontakte, tip: `<div class="tk">${esc(x.name)}</div><div class="tz">${esc(x.fach_name || x.typ || "")}</div><div class="tz"><b>${fmtZahl(x.kontakte, 0)}</b> Kontakte</div>` })), { breite: W, fmt: (v) => fmtZahl(v, 0), nameBreite: 200 })
+      + this._tabelle(["Name", "Art", "Kontakte", "zuletzt"], praxen.map((x) => [esc(x.name), esc(x.fach_name || x.typ || ""), fmtZahl(x.kontakte, 0), datum(x.letzter)])), "Kontakte = Abrechnungszeilen"));
+    teile.push(this._karte("Krankheitstage je Jahr", this._kmJahre(W), "Kalendertage der Krankmeldungen"));
+    const km = a.krankmeldungen || {};
+    if (Object.values(km.monate || {}).some((v) => v)) teile.push(this._karte("Krankheitstage nach Monat", this._saeulen({ labels: MONATE, reihen: [{ name: "Krankheitstage", farbe: f[0], werte: MONATE.map((_, i) => km.monate[String(i + 1)] || 0) }], breite: W, fmt: (v) => fmtZahl(v, 0) })
+      + this._tabelle(["Monat", "Tage"], MONATE.map((m, i) => [m, fmtZahl(km.monate[String(i + 1)] || 0, 0)])), "über alle Jahre"));
+    if (jahre.some((j) => j.kh_tage)) teile.push(this._karte("Krankenhaustage je Jahr", this._saeulen({ labels: jahre.map((j) => j.jahr), reihen: [{ name: "Tage im Krankenhaus", farbe: f[0], werte: jahre.map((j) => j.kh_tage || 0) }], breite: W, fmt: (v) => fmtZahl(v, 0) })
+      + this._tabelle(["Jahr", "Tage"], jahre.filter((j) => j.kh_tage).map((j) => [esc(j.jahr), fmtZahl(j.kh_tage, 0)])), "Aufnahme bis Entlassung"));
+    teile.push(this._kostenDiagramme(W));
+    teile.push(this._kommDiagramme(W));
+    if ((a.zahn || {}).termine) teile.push(this._karte("Bonusheft (Zahnarzt-Kontrolle je Jahr)", this._kette(a.zahn.kette), `Zuschuss zum Zahnersatz: ${a.zahn.prozent_2026} % (2026), ab 2027 ${a.zahn.prozent_2027} %`));
+    teile.push(this._dosisDiagramme(W));
+    return `<div class="diagramm-raster">${teile.filter(Boolean).join("")}</div>`;
+  }
+
+  _medZeitstrahl(breite) {
+    const meds = (this._a.medikamente || []).filter((m) => m.erstes && !m.ausgeblendet).slice(0, 18);
+    if (!meds.length) return "";
+    const f = this._farben;
+    const zeilen = meds.map((m) => ({ name: m.name, von: m.erstes, bis: m.letztes, farbe: m.aktuell ? f[0] : this._grau, blass: !m.aktuell,
+      punkte: (m.verlauf || []).map((v) => v.datum).filter(Boolean),
+      tip: `<div class="tk">${esc(m.name)}</div><div class="tz">${zeitraum(m.erstes, m.letztes)}</div><div class="tz"><b>${fmtZahl(m.rezepte, 0)}</b> Rezepte · <b>${fmtZahl(m.packungen, 1)}</b> Packungen</div>${m.anwendung ? `<div class="tz">${esc(m.anwendung)}</div>` : ""}` }));
+    return this._zeitstrahl(zeilen, { breite }) + this._legende([["aktuell", f[0]], ["früher", this._grau]]);
+  }
+
+  _erkZeitstrahl(breite) {
+    const erk = (this._a.erkrankungen || []).filter((e) => !e.ausgeblendet).slice(0, 22);
+    if (!erk.length) return "";
+    const f = this._farben;
+    const farbe = { dauerhaft: f[0], mehrfach: f[1], einmalig: f[2], verdacht: this._grau };
+    const qDatum = (q) => { const [j, n] = q.split("-Q"); return `${j}-${String((Number(n) - 1) * 3 + 2).padStart(2, "0")}-15`; };
+    const zeilen = erk.map((e) => ({ name: `${e.icd} ${e.name}`, von: e.erstmals, bis: e.zuletzt, farbe: farbe[e.status] || this._grau, blass: !e.aktuell,
+      punkte: (e.quartale || []).map(qDatum),
+      tip: `<div class="tk">${esc(e.icd)} ${esc(e.name)}</div><div class="tz">${esc(ERKRANKUNG_STATUS[e.status]?.[0] || e.status)} · ${mz(e.anzahl_quartale, "Quartal", "Quartale")}</div><div class="tz">erstmals ${datum(e.erstmals)}, zuletzt ${datum(e.zuletzt)}</div>` }));
+    return this._zeitstrahl(zeilen, { breite, nameBreite: 230 }) + this._legende(Object.entries(farbe).map(([k, c]) => [ERKRANKUNG_STATUS[k][0], c]));
+  }
+
+  _kmJahre(breite) {
+    const km = this._a.krankmeldungen || {};
+    if (this._person === "alle" && this._aktivePersonen.length > 1) {
+      const jahre = [...new Set(this._aktivePersonen.flatMap((p) => ((this._d.auswertung[p.key] || {}).krankmeldungen?.jahre || []).map((j) => j.jahr)))].sort();
+      if (!jahre.length) return `<div class="leer klein">Noch keine Krankmeldungen</div>`;
+      const reihen = this._aktivePersonen.map((p) => { const j = Object.fromEntries(((this._d.auswertung[p.key] || {}).krankmeldungen?.jahre || []).map((x) => [x.jahr, x.tage])); return { name: p.name, farbe: this._personFarbe(p.key), werte: jahre.map((x) => j[x] || 0) }; }).filter((r) => r.werte.some((v) => v));
+      return this._saeulen({ labels: jahre, reihen, breite, fmt: (v) => fmtZahl(v, 0) }) + this._legende(reihen.map((r) => [r.name, r.farbe]))
+        + this._tabelle(["Jahr", ...reihen.map((r) => r.name)], jahre.map((j, i) => [j, ...reihen.map((r) => fmtZahl(r.werte[i], 0))]));
+    }
+    const jahre = km.jahre || [];
+    if (!jahre.length) return `<div class="leer klein">Noch keine Krankmeldungen</div>`;
+    return this._saeulen({ labels: jahre.map((j) => j.jahr), reihen: [{ name: "Kalendertage", farbe: this._farben[0], werte: jahre.map((j) => j.tage) }], breite, fmt: (v) => fmtZahl(v, 0),
+      tipZusatz: (i) => `<div class="tz"><b>${fmtZahl(jahre[i].arbeitstage, 0)}</b> Arbeitstage</div><div class="tz"><b>${fmtZahl(jahre[i].faelle, 0)}</b> Krankheitsfälle</div>` })
+      + this._tabelle(["Jahr", "Kalendertage", "Arbeitstage", "Bescheinigungen", "Fälle"], jahre.map((j) => [esc(j.jahr), fmtZahl(j.tage, 0), fmtZahl(j.arbeitstage, 0), fmtZahl(j.bescheinigungen, 0), fmtZahl(j.faelle, 0)]));
+  }
+
+  _kostenDiagramme(breite) {
+    const k = this._a.kosten || {};
+    if (!k.vorhanden) return "";
+    const jahre = Object.keys(k.jahre || {}).sort();
+    const reihen = BEREICH_REIHE.filter((b) => jahre.some((j) => k.jahre[j][b])).map((b) => ({ name: this._bName(b, true), farbe: this._bFarbe(b), werte: jahre.map((j) => k.jahre[j][b] || 0) }));
+    let html = this._karte("Kosten je Jahr (Patientenquittung)", this._saeulen({ labels: jahre, reihen, breite, fmt: (v) => eur(v).replace(",00", ""), achsFmt: (v) => fmtZahl(v, 0) })
+      + (reihen.length > 1 ? this._legende(reihen.map((r) => [r.name, r.farbe])) : "")
+      + this._tabelle(["Jahr", ...reihen.map((r) => r.name)], jahre.map((j, i) => [j, ...reihen.map((r) => eur(r.werte[i]))])), "Was die Kasse für die zugeordneten Leistungen bezahlt hat");
+    const zj = Object.keys(k.zuzahlung || {}).sort();
+    if (zj.length) html += this._karte("Zuzahlungen je Jahr", this._saeulen({ labels: zj, reihen: [{ name: "Zuzahlung/Eigenanteil", farbe: this._farben[0], werte: zj.map((j) => k.zuzahlung[j]) }], breite, fmt: (v) => eur(v), achsFmt: (v) => fmtZahl(v, 0) })
+      + this._tabelle(["Jahr", "Zuzahlungen"], zj.map((j) => [j, eur(k.zuzahlung[j])])), "Belastungsgrenze: 2 % der Bruttoeinnahmen, bei chronisch Kranken 1 %");
+    return html;
+  }
+
+  _kommDiagramme(breite) {
+    const komm = this._komm();
+    if (!komm.length) return "";
+    const jahre = [...new Set(komm.map((c) => String(c.datum || "").slice(0, 4)).filter(Boolean))].sort();
+    const richtungen = [["eingang", "von der Kasse"], ["ausgang", "an die Kasse"], ["dokument", "Dokument"]];
+    const reihen = richtungen.map(([r, n], i) => ({ name: n, farbe: this._farben[i], werte: jahre.map((j) => komm.filter((c) => c.richtung === r && String(c.datum || "").startsWith(j)).length) })).filter((r) => r.werte.some((v) => v));
+    const gruende = {};
+    komm.forEach((c) => { gruende[c.grund] = (gruende[c.grund] || 0) + 1; });
+    const gz = Object.entries(gruende).sort((x, y) => y[1] - x[1]);
+    return this._karte("Kommunikation je Jahr", this._saeulen({ labels: jahre, reihen, breite, fmt: (v) => fmtZahl(v, 0) }) + (reihen.length > 1 ? this._legende(reihen.map((r) => [r.name, r.farbe])) : "")
+      + this._tabelle(["Jahr", ...reihen.map((r) => r.name)], jahre.map((j, i) => [j, ...reihen.map((r) => fmtZahl(r.werte[i], 0))])), "Mails, Schreiben und eigene Einträge")
+      + this._karte("Gründe der Kommunikation", this._balken(gz.map(([g, n]) => ({ name: this._d.wissen?.gruende?.[g] || g, wert: n })), { breite, fmt: (v) => fmtZahl(v, 0), nameBreite: 230 })
+        + this._tabelle(["Grund", "Einträge"], gz.map(([g, n]) => [esc(this._d.wissen?.gruende?.[g] || g), fmtZahl(n, 0)])), "");
+  }
+
+  _dosisDiagramme(breite) {
+    const meds = (this._a.medikamente || []).filter((m) => (m.aenderungen || []).some((x) => ["staerke", "tagesdosis"].includes(x.art)) && !m.ausgeblendet).slice(0, 4);
+    return meds.map((m) => this._karte(`Dosisverlauf: ${m.name}`, this._dosisVerlauf(m, breite), "Wirkstärke je Rezept – und die Tagesdosis, wenn die Medikationsliste eine Dosierung nennt")).join("");
+  }
+
+  _dosisVerlauf(m, breite = this._w) {
+    const zahl = (t) => Number(String(t || "").replace(/[^\d,.]/g, "").replace(",", "."));
+    const verlauf = (m.verlauf || []).filter((v) => v.datum);
+    const staerke = verlauf.filter((v) => v.wert).map((v) => ({ datum: v.datum, wert: v.wert, text: `${v.staerke}${v.dosierung ? ` · ${v.dosierung}` : ""}` }));
+    const tagesdosis = verlauf.filter((v) => v.tagesdosis && zahl(v.tagesdosis)).map((v) => ({ datum: v.datum, wert: zahl(v.tagesdosis), text: `${v.tagesdosis}${v.dosierung ? ` (${v.dosierung})` : ""}` }));
+    if (staerke.length < 2 && tagesdosis.length < 2) return "";
+    const einheit = (m.staerken || [])[0]?.einheit || "";
+    const reihen = [{ name: "Stärke je Einheit", farbe: this._farben[0], punkte: staerke }];
+    if (tagesdosis.length) reihen.push({ name: "Tagesdosis laut Dosierung", farbe: this._farben[1], punkte: tagesdosis });
+    return `<h4>Verlauf</h4>` + this._linien({ reihen, breite, hoehe: 180, einheit: ` ${einheit}`, stufen: true })
+      + (reihen.length > 1 ? this._legende(reihen.map((r) => [r.name, r.farbe]), true) : "")
+      + this._tabelle(["Datum", "Stärke", "Dosierung", "Tagesdosis", "Mittel"], verlauf.map((v) => [datum(v.datum), esc(v.staerke || "–"), esc(v.dosierung || "–"), esc(v.tagesdosis || "–"), esc(v.name)]));
+  }
+
+
+  // ------------------------------------------------------------------ Tab: Erkrankungen
+
+  _tab_erkrankungen() {
+    const a = this._a;
+    const alle = a.erkrankungen || [];
+    const z = this._efilter.zeige;
+    const liste = alle.filter((e) => (z === "ausgeblendet" ? e.ausgeblendet : !e.ausgeblendet)
+      && (z !== "aktuell" || e.aktuell) && (z !== "dauerhaft" || e.status === "dauerhaft") && (z !== "verdacht" || e.status === "verdacht"));
+    const n = (fn) => alle.filter(fn).length;
+    const kacheln = [
+      this._kachel("Erkrankungen", fmtZahl(alle.length, 0), "ICD-Kategorien in den Daten", "mdi:clipboard-text-outline"),
+      this._kachel("dauerhaft", fmtZahl(n((e) => e.status === "dauerhaft"), 0), "über mindestens ein Jahr diagnostiziert", "mdi:infinity"),
+      this._kachel("aktuell", fmtZahl(n((e) => e.aktuell && e.status !== "verdacht"), 0), "Diagnose in den letzten 12 Monaten", "mdi:calendar-check"),
+      this._kachel("Verdacht", fmtZahl(n((e) => e.status === "verdacht"), 0), "nur als Verdachtsdiagnose", "mdi:help-circle-outline"),
+      this._kachel("ausgeschlossen", fmtZahl((a.ausgeschlossen || []).length, 0), "ausdrücklich ausgeschlossen", "mdi:close-circle-outline"),
+    ].join("");
+    const opt = (w, t) => `<option value="${w}" ${z === w ? "selected" : ""}>${t}</option>`;
+    const filter = `<div class="filter"><select data-filter="_efilter.zeige">${opt("aktiv", "alle Erkrankungen")}${opt("aktuell", "nur aktuelle")}${opt("dauerhaft", "nur dauerhafte")}${opt("verdacht", "nur Verdacht")}${opt("ausgeblendet", "ausgeblendete")}</select><span class="anzahl">${liste.length} Einträge</span></div>`;
+    return `<div class="kacheln">${kacheln}</div>
+      <div class="hinweis">„Erstmals festgestellt“ ist die erste Diagnose in den vorliegenden Daten (die Leistungsauskunft reicht bis zu 10 Jahre zurück). Steht die Diagnose schon am Anfang der Daten, ist sie vermutlich älter. Die Diagnosen stammen aus der Abrechnung der Praxen.</div>
+      ${this._karte("Zeitverlauf", this._erkZeitstrahl(this._w))}
+      ${filter}<div class="erkrankungen">${liste.map((e) => this._erkrankung(e)).join("") || `<div class="leer klein">Keine Erkrankungen für diese Auswahl</div>`}</div>
+      ${this._abgeleitet()}${this._ausgeschlossen()}`;
+  }
+
+  _erkrankung(e) {
+    const id = `e:${e.icd}`;
+    const offen = this._offen.has(id);
+    const st = ERKRANKUNG_STATUS[e.status] || [e.status, "mdi:circle-small"];
+    const seit = e.seit_datenbeginn ? `mindestens seit ${datum(e.erstmals)}` : `erstmals festgestellt ${datum(e.erstmals)}`;
+    let detail = "";
+    if (offen) {
+      const codes = (e.codes || []).map((c) => `<tr><td><a class="icd" href="${esc(c.link)}" target="_blank" rel="noopener">${esc(c.icd)}</a></td><td>${esc(c.t || this._icdText(c.icd))}</td><td class="zahl">${fmtZahl(c.anzahl, 0)}×</td></tr>`).join("");
+      const aerzte = (e.aerzte || []).map((x) => `<li><button class="link" data-aktion="gehe" data-tab="aerzte" data-id="a:${esc(x.key)}">${esc(this._erbName(x.key, true))}</button> <span class="klein">${fmtZahl(x.anzahl, 0)}×</span></li>`).join("");
+      const meds = (e.medikamente || []).map((m) => `<li><button class="link" data-aktion="gehe" data-tab="medikamente" data-id="m:${esc(m.key)}">${esc(m.name)}</button> <span class="klein">${zeitraum(m.erstes, m.letztes)} · ${mz(m.rezepte, "Rezept", "Rezepte")}</span></li>`).join("");
+      const person = this._person === "alle" ? (this._zeilen().find((z) => (z.dg || []).some((d) => d[0].startsWith(e.icd)))?.p || "") : this._person;
+      detail = `<div class="detail">
+        <table class="fakten"><tbody>
+          <tr><th>Erste Diagnose</th><td>${datum(e.erstmals)}${e.seit_datenbeginn ? " (Beginn der Daten – vermutlich älter)" : ""}</td></tr>
+          ${e.verdacht_vorher || e.erste_erwaehnung < e.erstmals ? `<tr><th>Erste Erwähnung</th><td>${datum(e.erste_erwaehnung)} (zunächst als Verdacht)</td></tr>` : ""}
+          <tr><th>Zuletzt</th><td>${datum(e.zuletzt)}</td></tr>
+          <tr><th>Quartale mit Diagnose</th><td>${fmtZahl(e.anzahl_quartale, 0)} (${esc((e.jahre || []).join(", "))})</td></tr>
+          ${(e.seiten || []).length ? `<tr><th>Seite</th><td>${esc(e.seiten.map((s) => this._d.wissen?.seite?.[s] || s).join(", "))}</td></tr>` : ""}
+          <tr><th>Bereich</th><td>${esc(e.kapitel)} ${esc(e.kapitel_name)}</td></tr>
+        </tbody></table>
+        <h4>Diagnoseschlüssel</h4><div class="tab-scroll"><table class="liste"><tbody>${codes}</tbody></table></div>
+        ${aerzte ? `<h4>Diagnostiziert von</h4><ul class="klein-liste">${aerzte}</ul>` : ""}
+        ${meds ? `<h4>Passende Medikamente im Zeitraum</h4><ul class="klein-liste">${meds}</ul>` : ""}
+        ${e.notiz ? `<div class="notiz"><ha-icon icon="mdi:note-text-outline"></ha-icon> ${esc(e.notiz)}</div>` : ""}
+        <div class="links"><a href="${esc(e.link)}" target="_blank" rel="noopener"><ha-icon icon="mdi:open-in-new"></ha-icon> ICD-Erklärung (gesund.bund.de)</a>
+          <a href="https://www.google.com/search?q=${encodeURIComponent(`${e.icd} ${e.name}`)}" target="_blank" rel="noopener"><ha-icon icon="mdi:magnify"></ha-icon> Recherche</a>
+          <button class="link" data-aktion="gehe" data-tab="leistungen" data-text="${esc(e.icd)}"><ha-icon icon="mdi:format-list-bulleted"></ha-icon> Leistungen mit ${esc(e.icd)}</button></div>
+        <details class="bearbeiten"><summary>Bearbeiten</summary>
+          <form data-form="erkrankung" data-id="${esc(e.icd)}" data-person="${esc(person)}" class="formular">
+            <label>Eigener Name<input name="name" value="${esc(e.name)}"></label>
+            <label class="zeile"><input type="checkbox" name="ausgeblendet" ${e.ausgeblendet ? "checked" : ""}> ausblenden</label>
+            <label class="breit-feld">Notiz<textarea name="notiz" rows="2">${esc(e.notiz || "")}</textarea></label>
+            <div class="knoepfe"><button class="knopf" type="submit">Speichern</button></div>
+          </form></details>
+      </div>`;
+    }
+    return `<div class="eintrag ${e.aktuell ? "" : "frueher"}" data-anker="${esc(id)}">
+      <div class="e-kopf" data-aktion="aufklappen" data-id="${esc(id)}" tabindex="0">
+        <span class="icd-gross">${esc(e.icd)}</span>
+        <div class="e-name"><b>${esc(e.name)}</b><div class="klein">${seit} · zuletzt ${datum(e.zuletzt)} · ${mz(e.anzahl_quartale, "Quartal", "Quartale")}</div></div>
+        <div class="e-chips">${this._chip(st[0], st[1], `st-${e.status}`)}${e.aktuell && e.status !== "verdacht" ? this._chip("aktuell", "", "aktuell") : ""}${e.krankenhaus ? this._chip("Krankenhaus", "mdi:hospital-building") : ""}${(e.medikamente || []).length ? this._chip(String(e.medikamente.length), "mdi:pill") : ""}</div>
+        <ha-icon class="pfeil" icon="${offen ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>
+      </div>${detail}</div>`;
+  }
+
+  _abgeleitet() {
+    const liste = this._a.abgeleitet || [];
+    if (!liste.length) return "";
+    return `<h3>Aus Medikamenten abgeleitet</h3><div class="hinweis">Für diese Mittel steht keine passende Diagnose in den Daten. Die Anwendung ist die übliche laut Wirkstoff – sie kann im Einzelfall eine andere sein.</div>
+      <div class="tab-scroll"><table class="liste"><thead><tr><th>Mittel</th><th>Übliche Anwendung</th><th>Zeitraum</th><th class="zahl">Rezepte</th></tr></thead><tbody>${liste.map((m) => `<tr><td><button class="link" data-aktion="gehe" data-tab="medikamente" data-id="m:${esc(m.key)}"><b>${esc(m.name)}</b></button><div class="klein">${esc(m.gruppe_name)}</div></td><td>${esc(m.anwendung || "–")}</td><td>${zeitraum(m.erstes, m.letztes)}${m.aktuell ? ` ${this._chip("aktuell", "", "aktuell")}` : ""}</td><td class="zahl">${fmtZahl(m.rezepte, 0)}</td></tr>`).join("")}</tbody></table></div>`;
+  }
+
+  _ausgeschlossen() {
+    const liste = this._a.ausgeschlossen || [];
+    if (!liste.length) return "";
+    return `<h3>Ausgeschlossene Diagnosen</h3><div class="hinweis">Mit dem Zusatz „A“ abgerechnet: Der Verdacht wurde geprüft und ausgeschlossen.</div>
+      <ul class="klein-liste">${liste.map((x) => `<li><a class="icd" href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.icd)}</a> ${esc(x.name)} <span class="klein">${datum(x.datum)}${x.anzahl > 1 ? ` · ${x.anzahl}×` : ""}</span></li>`).join("")}</ul>`;
+  }
+
+  // ------------------------------------------------------------------ Tab: Medikamente
+
+  _tab_medikamente() {
+    const a = this._a; const k = this._kpi;
+    const alle = a.medikamente || [];
+    const z = this._mfilter.zeige;
+    const liste = alle.filter((m) => (z === "ausgeblendet" ? m.ausgeblendet : !m.ausgeblendet) && (z !== "aktuell" || m.aktuell) && (z !== "dauer" || m.dauer));
+    const aend = (a.dosis_aenderungen || []);
+    const echte = aend.filter((x) => ["staerke", "tagesdosis"].includes(x.art));
+    const kacheln = [
+      this._kachel("aktuell", fmtZahl(k.medikamente_aktuell, 0), `${fmtZahl(k.dauermedikamente, 0)} davon dauerhaft`, "mdi:pill"),
+      this._kachel("Medikamente", fmtZahl(k.medikamente, 0), "Wirkstoffe insgesamt", "mdi:pill-multiple"),
+      this._kachel("Rezepte", fmtZahl(k.rezepte, 0), `${fmtZahl(k.packungen, 1)} Packungen`, "mdi:prescription"),
+      this._kachel("Letztes Rezept", datum(k.letztes_rezept), esc((k.letztes_rezept_mittel || []).slice(0, 2).join(", ")), "mdi:calendar"),
+      this._kachel("Nächstes Rezept", k.naechstes_rezept ? datum(k.naechstes_rezept) : "–", k.naechstes_rezept ? `geschätzt · in ${tage(tageBis(k.naechstes_rezept))}` : "nach den bisherigen Abständen", "mdi:calendar-clock"),
+      this._kachel("Dosisänderungen", fmtZahl(echte.length, 0), "Stärke oder Tagesdosis geändert", "mdi:swap-vertical"),
+    ].join("");
+    const opt = (w, t) => `<option value="${w}" ${z === w ? "selected" : ""}>${t}</option>`;
+    const zeigeAend = this._offen.has("alle-dosis") ? aend : aend.slice(0, 6);
+    return `<div class="kacheln">${kacheln}</div>
+      <div class="raster"><section class="box">${this._letztesRezept()}</section><section class="box">${this._naechsteRezepte()}</section></div>
+      ${aend.length ? `<h3>Dosisänderungen</h3><div class="dosis-liste">${zeigeAend.map((x) => this._dosisZeile(x, true)).join("")}</div>${aend.length > 6 ? `<button class="link" data-aktion="aufklappen" data-id="alle-dosis">${this._offen.has("alle-dosis") ? "weniger" : `alle ${aend.length} zeigen`}</button>` : ""}
+        <div class="hinweis">Erkannt aus der Wirkstärke der verordneten Packungen und – wenn vorhanden – der Dosierangabe der Medikationsliste. „Verbrauch“ ist eine Schätzung aus den Rezeptabständen.</div>` : ""}
+      ${this._karte("Zeitverlauf", this._medZeitstrahl(this._w))}
+      <div class="filter"><select data-filter="_mfilter.zeige">${opt("aktuell", "aktuelle Medikamente")}${opt("dauer", "Dauermedikation")}${opt("alle", "alle Medikamente")}${opt("ausgeblendet", "ausgeblendete")}</select><span class="anzahl">${liste.length} Einträge</span></div>
+      <div class="medikamente">${liste.map((m) => this._medikament(m)).join("") || `<div class="leer klein">Keine Medikamente für diese Auswahl</div>`}</div>`;
+  }
+
+  _medikament(m) {
+    const id = `m:${m.key}`;
+    const offen = this._offen.has(id);
+    let detail = "";
+    if (offen) {
+      const quelle = { wissen: "laut Wirkstoffliste der Integration", ki: "von der KI-Recherche eingeordnet", eigen: "eigene Angabe" }[m.anwendung_quelle] || "";
+      const staerken = (m.staerken || []).map((s) => `<tr><td>${esc(s.text)}</td><td>${zeitraum(s.erstes, s.letztes)}</td><td class="zahl">${fmtZahl(s.anzahl, 0)}×</td></tr>`).join("");
+      const erk = (m.erkrankungen || []).map((c) => { const e = (this._a.erkrankungen || []).find((x) => x.icd === c); return `<button class="echip" data-aktion="gehe" data-tab="erkrankungen" data-id="e:${esc(c)}"><b>${esc(c)}</b> ${esc(e?.name || "")}</button>`; }).join("");
+      const jahre = Object.entries(m.jahre || {});
+      detail = `<div class="detail">
+        <table class="fakten"><tbody>
+          <tr><th>Anwendung</th><td>${esc(m.anwendung || "unbekannt")}${quelle ? ` <span class="klein">(${quelle})</span>` : ""}</td></tr>
+          <tr><th>Wirkstoff</th><td>${esc(m.wirkstoff || "–")}${m.atc ? ` <span class="klein">ATC ${esc(m.atc)}</span>` : ""} · ${esc(m.gruppe_name)}</td></tr>
+          <tr><th>Verordnet</th><td>${zeitraum(m.erstes, m.letztes)} · ${mz(m.rezepte, "Rezept", "Rezepte")} · ${fmtZahl(m.packungen, 1)} Packungen</td></tr>
+          ${m.intervall ? `<tr><th>Üblicher Abstand</th><td>etwa alle ${fmtZahl(m.intervall, 0)} Tage${m.naechstes ? ` · nächstes Rezept etwa ${datum(m.naechstes)}${m.naechstes < heuteIso() ? " (nach dem Datenstand)" : ""}` : ""}</td></tr>` : ""}
+          ${m.kosten ? `<tr><th>Kosten (Patientenquittung)</th><td>${eur(m.kosten)}</td></tr>` : ""}
+          <tr><th>Verordnet von</th><td>${(m.verordner || []).map((v) => `${esc(this._erbName(v.key, true))} <span class="klein">${v.anzahl}×</span>`).join(", ") || "–"}</td></tr>
+          <tr><th>Apotheke</th><td>${(m.apotheken || []).map((v) => `${esc(this._erbName(v.key))} <span class="klein">${v.anzahl}×</span>`).join(", ") || "–"}</td></tr>
+          <tr><th>Präparate</th><td>${(m.produkte || []).map((p) => `${esc(p.name)} <span class="klein">${p.anzahl}×</span>`).join(", ")}</td></tr>
+          ${(m.pzn || []).length ? `<tr><th>PZN</th><td class="klein">${esc(m.pzn.join(", "))}</td></tr>` : ""}
+        </tbody></table>
+        ${staerken ? `<h4>Stärken</h4><table class="liste"><tbody>${staerken}</tbody></table>` : ""}
+        ${(m.aenderungen || []).length ? `<h4>Änderungen</h4><div class="dosis-liste">${m.aenderungen.slice().reverse().map((x) => this._dosisZeile(x)).join("")}</div>` : ""}
+        ${this._dosisVerlauf(m)}
+        ${jahre.length > 1 ? `<h4>Packungen je Jahr</h4>${this._saeulen({ labels: jahre.map((j) => j[0]), reihen: [{ name: "Packungen", farbe: this._farben[0], werte: jahre.map((j) => j[1]) }], hoehe: 150, fmt: (v) => fmtZahl(v, 1) })}` : ""}
+        ${erk ? `<h4>Passende Erkrankungen</h4><div class="chips">${erk}</div>` : ""}
+        ${m.notiz ? `<div class="notiz"><ha-icon icon="mdi:note-text-outline"></ha-icon> ${esc(m.notiz)}</div>` : ""}
+        <div class="links"><a href="${esc(m.suche)}" target="_blank" rel="noopener"><ha-icon icon="mdi:magnify"></ha-icon> Wofür ist das? (Recherche)</a>
+          <a href="https://www.gelbe-liste.de/suche?term=${encodeURIComponent(m.wirkstoff || m.name)}" target="_blank" rel="noopener"><ha-icon icon="mdi:open-in-new"></ha-icon> Gelbe Liste</a>
+          <button class="link" data-aktion="gehe" data-tab="leistungen" data-text="${esc((m.produkte || [])[0]?.name?.split(" ")[0] || m.name)}" data-bereich="arznei"><ha-icon icon="mdi:format-list-bulleted"></ha-icon> alle Rezepte</button></div>
+        <details class="bearbeiten"><summary>Bearbeiten</summary>
+          <form data-form="medikament" data-id="${esc(m.key)}" class="formular">
+            <label class="breit-feld">Anwendung (wofür?)<input name="anwendung" value="${esc(m.anwendung_quelle === "eigen" ? m.anwendung : "")}" placeholder="${esc(m.anwendung || "")}"></label>
+            <label>Gruppe<input name="gruppe_name" value="" placeholder="${esc(m.gruppe_name)}"></label>
+            <label>Zugehörige Erkrankung (ICD)<input name="icd" value="" placeholder="z. B. ${esc((m.icd || [])[0] || "J45")}"></label>
+            <label class="zeile"><input type="checkbox" name="ausgeblendet" ${m.ausgeblendet ? "checked" : ""}> ausblenden</label>
+            <label class="breit-feld">Notiz<textarea name="notiz" rows="2">${esc(m.notiz || "")}</textarea></label>
+            <div class="knoepfe"><button class="knopf" type="submit">Speichern</button></div><small>Leere Felder = Angabe aus der Wirkstoffliste.</small>
+          </form></details>
+      </div>`;
+    }
+    const naechst = m.naechstes && m.naechstes >= heuteIso() ? ` · nächstes etwa ${datum(m.naechstes)}` : "";
+    return `<div class="eintrag ${m.aktuell ? "" : "frueher"}" data-anker="${esc(id)}">
+      <div class="e-kopf" data-aktion="aufklappen" data-id="${esc(id)}" tabindex="0">
+        <ha-icon class="e-icon" icon="mdi:pill"></ha-icon>
+        <div class="e-name"><b>${esc(m.name)}</b> <span class="klein">${esc(m.gruppe_name)}</span><div class="klein">${esc(m.anwendung ? m.anwendung.slice(0, 110) + (m.anwendung.length > 110 ? "…" : "") : "Anwendung unbekannt – Recherche öffnen")}</div>
+          <div class="klein">zuletzt ${datum(m.letztes)} · ${mz(m.rezepte, "Rezept", "Rezepte")}${naechst}</div></div>
+        <div class="e-chips">${m.aktuell ? this._chip("aktuell", "", "aktuell") : ""}${m.dauer ? this._chip("dauerhaft", "mdi:infinity") : ""}${(m.aenderungen || []).some((x) => ["staerke", "tagesdosis"].includes(x.art)) ? this._chip("Dosis geändert", "mdi:swap-vertical") : ""}</div>
+        <ha-icon class="pfeil" icon="${offen ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>
+      </div>${detail}</div>`;
+  }
+
+  // ------------------------------------------------------------------ Tab: Ärzte & Einrichtungen
+
+  _tab_aerzte() {
+    const a = this._a;
+    const alle = (a.aerzte || []);
+    const typen = [...new Set(alle.map((x) => x.typ).filter(Boolean))];
+    const t = this._afilter.typ;
+    const liste = alle.filter((x) => !t || x.typ === t);
+    const opt = (w, txt) => `<option value="${esc(w)}" ${t === w ? "selected" : ""}>${esc(txt)}</option>`;
+    const fach = (a.fachrichtungen || []).filter((x) => x.faelle);
+    return `${fach.length ? this._karte("Fachrichtungen", this._balken(fach.map((x) => ({ name: x.name, wert: x.faelle })), { fmt: (v) => fmtZahl(v, 0), nameBreite: 230 })
+        + this._tabelle(["Fachrichtung", "Fälle", "Praxen", "Rezepte", "zuletzt"], fach.map((x) => [esc(x.name), fmtZahl(x.faelle, 0), fmtZahl(x.aerzte, 0), fmtZahl(x.rezepte, 0), datum(x.letzter)])), "Behandlungsfälle je Fachrichtung – die Fachrichtung steht in der Arztnummer (LANR)") : ""}
+      <div class="filter"><select data-filter="_afilter.typ">${opt("", `alle (${alle.length})`)}${typen.map((x) => opt(x, `${x} (${alle.filter((y) => y.typ === x).length})`)).join("")}</select><span class="anzahl">${liste.length} Einträge</span></div>
+      <div class="aerzte">${liste.map((x) => this._arzt(x)).join("") || `<div class="leer klein">Keine Einträge</div>`}</div>`;
+  }
+
+  _arzt(x) {
+    const id = `a:${x.key}`;
+    const offen = this._offen.has(id);
+    const icon = { Arztpraxis: "mdi:stethoscope", Zahnarztpraxis: "mdi:tooth-outline", "Krankenhaus/Reha": "mdi:hospital-building", Apotheke: "mdi:pharmacy", Hilfsmittellieferant: "mdi:medical-bag" }[x.typ] || "mdi:domain";
+    let detail = "";
+    if (offen) {
+      const e = this._erb(x.key) || {};
+      const diag = (x.diagnosen || []).map((d) => { const er = (this._a.erkrankungen || []).find((y) => y.icd === d.icd); return `<button class="echip" data-aktion="gehe" data-tab="erkrankungen" data-id="e:${esc(d.icd)}"><b>${esc(d.icd)}</b> ${esc(er?.name || this._icdText(d.icd))} <span class="klein">${d.anzahl}×</span></button>`; }).join("");
+      const meds = (x.medikamente || []).map((m) => `${esc(m.name)} <span class="klein">${m.anzahl}×</span>`).join(", ");
+      detail = `<div class="detail"><table class="fakten"><tbody>
+        ${e.adresse ? `<tr><th>Adresse</th><td>${esc(e.adresse)}</td></tr>` : ""}
+        ${x.fach_name ? `<tr><th>Fachrichtung</th><td>${esc(x.fach_name)}</td></tr>` : ""}
+        ${e.lanr ? `<tr><th>Arztnummer (LANR)</th><td>${esc(e.lanr)}</td></tr>` : ""}${e.nr && !e.lanr ? `<tr><th>Kennnummer</th><td>${esc(e.nr)}</td></tr>` : ""}
+        <tr><th>Kontakte</th><td>${fmtZahl(x.kontakte, 0)} (${Object.entries(x.bereiche || {}).map(([b, n]) => `${esc(this._bName(b, true))} ${n}`).join(", ")})</td></tr>
+        <tr><th>Zeitraum</th><td>${zeitraum(x.erster, x.letzter)}</td></tr>
+        ${meds ? `<tr><th>Verordnet</th><td>${meds}</td></tr>` : ""}
+      </tbody></table>
+      ${diag ? `<h4>Diagnosen</h4><div class="chips">${diag}</div>` : ""}
+      <div class="links"><button class="link" data-aktion="gehe" data-tab="leistungen" data-text="${esc(x.name)}"><ha-icon icon="mdi:format-list-bulleted"></ha-icon> alle Leistungen</button>
+        <a href="https://www.google.com/maps/search/${encodeURIComponent(`${x.name} ${e.adresse || x.ort || ""}`)}" target="_blank" rel="noopener"><ha-icon icon="mdi:map-marker-outline"></ha-icon> Karte</a></div></div>`;
+    }
+    return `<div class="eintrag" data-anker="${esc(id)}"><div class="e-kopf" data-aktion="aufklappen" data-id="${esc(id)}" tabindex="0">
+      <ha-icon class="e-icon" icon="${icon}"></ha-icon>
+      <div class="e-name"><b>${esc(x.name)}</b> <span class="klein">${esc(x.fach_name || x.typ || "")}${x.ort ? ` · ${esc(x.ort)}` : ""}</span>
+        <div class="klein">${x.faelle ? `${mz(x.faelle, "Behandlungsfall", "Behandlungsfälle")} · ` : ""}${x.rezepte ? `${mz(x.rezepte, "Rezept", "Rezepte")} · ` : ""}${mz(x.kontakte, "Kontakt", "Kontakte")} · zuletzt ${datum(x.letzter)}</div></div>
+      <ha-icon class="pfeil" icon="${offen ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon></div>${detail}</div>`;
+  }
+
+  // ------------------------------------------------------------------ Tab: Zahnarzt
+
+  _tab_zahn() {
+    const z = this._a.zahn || {};
+    if (!z.termine) return `<div class="leer">Keine zahnärztlichen Leistungen in den Daten.</div>`;
+    const zeilen = this._zeilen().filter((x) => x.b === "zahn");
+    const jahre = Object.keys(z.termine_jahre || {}).sort();
+    const stufe = { ohne: "ohne Bonus", fuenf: "5 Jahre lückenlos", zehn: "10 Jahre lückenlos" }[z.stufe] || z.stufe;
+    return `<div class="kacheln">
+        ${this._kachel("Zuschuss bis Ende 2026", `${z.prozent_2026} %`, esc(stufe), "mdi:trophy-outline")}
+        ${this._kachel("Zuschuss ab 2027", `${z.prozent_2027} %`, "nach dem Beitragsstabilisierungsgesetz", "mdi:calendar-arrow-right")}
+        ${this._kachel("Lückenlos seit", z.lueckenlos_seit ? String(z.lueckenlos_seit) : "–", "eine Kontrolle je Kalenderjahr", "mdi:link-variant")}
+        ${this._kachel("Letzte Kontrolle", datum(z.letzte_kontrolle), z.dieses_jahr_offen ? `für ${heuteIso().slice(0, 4)} noch keine in den Daten` : "", "mdi:calendar-check")}
+        ${this._kachel("Termine", fmtZahl(z.termine, 0), "zahnärztliche Abrechnungen", "mdi:tooth-outline")}
+      </div>
+      ${this._karte("Bonusheft-Kette", this._kette(z.kette), "Gezählt wird die Kontrolluntersuchung (BEMA 01) je Kalenderjahr. Lücken können am Datenstand liegen – das Bonusheft selbst ist maßgeblich.")}
+      ${z.zehn_mit_einer_luecke ? `<div class="hinweis">In 10 Jahren fehlt nur eine Kontrolle – dafür gibt es eine einmalige Ausnahme im Bonusheft.</div>` : ""}
+      ${jahre.length ? this._karte("Zahnarzttermine je Jahr", this._saeulen({ labels: jahre, reihen: [{ name: "Termine", farbe: this._bFarbe("zahn"), werte: jahre.map((j) => z.termine_jahre[j]) }], fmt: (v) => fmtZahl(v, 0), hoehe: 180 })) : ""}
+      ${(z.behandlungen || []).length ? `<h3>Häufigste Behandlungen</h3><div class="tab-scroll"><table class="liste"><tbody>${z.behandlungen.map((b) => `<tr><td>${esc(b.t)}</td><td class="zahl">${fmtZahl(b.anzahl, 0)}×</td></tr>`).join("")}</tbody></table></div>` : ""}
+      <h3>Behandlungen</h3><div class="leistungen">${zeilen.map((x) => this._leistungZeile(x)).join("")}</div>
+      <div class="hinweis-box info"><ha-icon icon="mdi:information-outline"></ha-icon><div><b>Festzuschuss zum Zahnersatz</b><p>Bis Ende 2026: 60 %, mit 5 Jahren lückenlosem Bonusheft 70 %, mit 10 Jahren 75 %. Ab 1. Januar 2027 sinken die Sätze auf 50 %, 60 % und 65 %.</p>${this._quelle("bonus")}${this._quelle("bstabg")}</div></div>`;
+  }
+
+  // ------------------------------------------------------------------ Tab: Krankmeldungen
+
+  _personAuswahl(name, gewaehlt = "", leerText = "automatisch") {
+    const p = this._aktivePersonen;
+    if (p.length < 2 && name !== "hochladen_person") return p.length === 1 ? `<input type="hidden" name="${name}" value="${esc(p[0].key)}">` : "";
+    return `<label>Person<select name="${name}"><option value="">${esc(leerText)}</option>${p.map((x) => `<option value="${esc(x.key)}" ${x.key === gewaehlt ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>`;
+  }
+
+  _tab_krankmeldungen() {
+    const km = this._a.krankmeldungen || {};
+    const g = km.gesamt || {};
+    const jahr = heuteIso().slice(0, 4);
+    const kacheln = [
+      this._kachel(`Krankheitstage ${jahr}`, fmtZahl(g.dieses_jahr, 0), `${fmtZahl(g.dieses_jahr_arbeitstage, 0)} Arbeitstage`, "mdi:bed-outline"),
+      this._kachel(`Krankheitstage ${Number(jahr) - 1}`, fmtZahl(g.letztes_jahr, 0), `${fmtZahl(g.letztes_jahr_arbeitstage, 0)} Arbeitstage`, "mdi:calendar-blank-outline"),
+      this._kachel("Krankheitstage gesamt", fmtZahl(g.tage, 0), `${fmtZahl(g.arbeitstage, 0)} Arbeitstage · ${fmtZahl(g.bescheinigungen, 0)} Bescheinigungen`, "mdi:sigma"),
+      this._kachel("Krankheitsfälle", fmtZahl(g.faelle, 0), g.schnitt_tage_fall ? `Ø ${fmtZahl(g.schnitt_tage_fall, 1)} Tage je Fall` : "", "mdi:counter"),
+      this._kachel("Längster Fall", tage(g.laengster_fall || 0), "zusammenhängend", "mdi:arrow-expand-horizontal"),
+      this._kachel("Letzte Krankmeldung", datum(g.letzte), "", "mdi:calendar"),
+    ].join("");
+    const jahre = (km.jahre || []).slice().reverse();
+    const mehrere = this._person === "alle" && this._aktivePersonen.length > 1;
+    const faelle = (km.faelle || []).map((f) => `<tr><td>${zeitraum(f.von, f.bis)}${mehrere && f.person ? `<div class="klein">${esc(this._personName(f.person))}</div>` : ""}</td><td class="zahl">${fmtZahl(f.tage, 0)}</td><td class="zahl">${fmtZahl(f.arbeitstage, 0)}</td><td>${esc((f.diagnosen || []).join(", ") || "–")}</td><td class="zahl">${(f.bescheinigungen || []).length}</td><td>${f.ueber_6_wochen ? this._status("kritisch", "über 6 Wochen", "mdi:alert") : f.nahe_6_wochen ? this._status("pruefen", "nahe 6 Wochen", "mdi:alert-outline") : ""}</td></tr>`).join("");
+    const liste = (km.liste || []).map((k) => `<div class="km" data-anker="km:${esc(k.id)}">
+        <div class="l-datum">${zeitraum(k.von, k.bis)}</div>
+        <div class="l-inhalt"><div class="l-kopf"><b>${tage(k.tage)}</b> <span class="klein">${fmtZahl(k.arbeitstage, 0)} Arbeitstage</span>${k.art ? this._chip(k.art === "folge" ? "Folgebescheinigung" : "Erstbescheinigung") : ""}${k.arbeitsunfall ? this._chip("Arbeitsunfall", "mdi:hard-hat", "verdacht") : ""}${k.unsicher ? this._chip("Daten prüfen", "mdi:alert-outline", "verdacht") : ""}${this._person === "alle" && this._aktivePersonen.length > 1 ? `<span class="klein">${esc(this._personName(k.person))}</span>` : ""}</div>
+        ${(k.diagnosen || []).length ? `<div class="klein">Diagnose: ${k.diagnosen.map((d) => `<a class="icd" href="https://gesund.bund.de/icd-code-suche/${esc(d.icd.toLowerCase().replace(".", "-").slice(0, 5))}" target="_blank" rel="noopener">${esc(d.icd)}</a> ${esc(d.t || this._icdText(d.icd))}`).join(", ")}</div>` : ""}
+        ${k.festgestellt ? `<div class="klein">festgestellt am ${datum(k.festgestellt)}</div>` : ""}${k.notiz ? `<div class="klein">${esc(k.notiz)}</div>` : ""}
+        <div class="klein quelle-zeile">${k.manuell ? `eigener Eintrag · <button class="link" data-aktion="km-loeschen" data-id="${esc(k.id)}">löschen</button>` : `${esc(QUELLE_ART[k.quelle_art] || "Dokument")}: ${k.url ? `<a href="${esc(k.url)}" target="_blank" rel="noopener">${esc(k.titel || "öffnen")}</a>` : esc(k.titel || "")}`}</div></div></div>`).join("");
+    return `<div class="kacheln">${kacheln}</div>
+      <div class="diagramm-raster">${this._karte("Krankheitstage je Jahr", this._kmJahre(this._wHalb), "Kalendertage – Arbeitstage im Tooltip und in der Tabelle")}
+      ${Object.values(km.monate || {}).some((v) => v) ? this._karte("Krankheitstage nach Monat", this._saeulen({ labels: MONATE, reihen: [{ name: "Krankheitstage", farbe: this._farben[0], werte: MONATE.map((_, i) => km.monate[String(i + 1)] || 0) }], breite: this._wHalb, fmt: (v) => fmtZahl(v, 0) }), "über alle Jahre") : ""}</div>
+      ${jahre.length ? `<h3>Je Jahr</h3><div class="tab-scroll"><table class="liste"><thead><tr><th>Jahr</th><th class="zahl">Bescheinigungen</th><th class="zahl">Fälle</th><th class="zahl">Kalendertage</th><th class="zahl">Arbeitstage</th></tr></thead><tbody>${jahre.map((j) => `<tr><td>${esc(j.jahr)}</td><td class="zahl">${fmtZahl(j.bescheinigungen, 0)}</td><td class="zahl">${fmtZahl(j.faelle, 0)}</td><td class="zahl">${fmtZahl(j.tage, 0)}</td><td class="zahl">${fmtZahl(j.arbeitstage, 0)}</td></tr>`).join("")}</tbody></table></div>
+        <div class="klein">Arbeitstage: Montag bis Freitag ohne gesetzliche Feiertage in ${esc(this._d?.einstellungen?.land_name || "Baden-Württemberg")}.</div>` : ""}
+      ${faelle ? `<h3>Krankheitsfälle</h3><div class="klein">Aneinander anschließende Krankmeldungen (auch über Wochenenden und Feiertage) zählen als ein Fall.</div><div class="tab-scroll"><table class="liste"><thead><tr><th>Zeitraum</th><th class="zahl">Tage</th><th class="zahl">Arbeitstage</th><th>Diagnosen</th><th class="zahl">Bescheinigungen</th><th></th></tr></thead><tbody>${faelle}</tbody></table></div>` : ""}
+      <h3>Krankmeldungen</h3><div class="km-liste">${liste || `<div class="leer klein">Noch keine Krankmeldungen. AU-Bescheinigungen werden in Paperless, Synology Drive und hochgeladenen Dateien erkannt – oder hier von Hand eingetragen.</div>`}</div>
+      <details class="neu" ${(km.liste || []).length ? "" : "open"}><summary>Krankmeldung eintragen</summary>
+        <form data-form="krankmeldung" class="formular">
+          ${this._personAuswahl("person", this._person !== "alle" ? this._person : "", "bitte wählen")}
+          <label>arbeitsunfähig seit<input type="date" name="von" required></label>
+          <label>bis einschließlich<input type="date" name="bis"></label>
+          <label>Art<select name="art"><option value="erst">Erstbescheinigung</option><option value="folge">Folgebescheinigung</option></select></label>
+          <label>Diagnose (ICD, optional)<input name="diagnose" placeholder="z. B. J06.9"></label>
+          <label class="zeile"><input type="checkbox" name="arbeitsunfall"> Arbeitsunfall</label>
+          <label class="breit-feld">Notiz<input name="notiz"></label>
+          <div class="knoepfe"><button class="knopf" type="submit">Speichern</button><button class="knopf flach" type="button" data-aktion="zu-hochladen">AU-Bescheinigung hochladen</button></div>
+        </form></details>
+      <div class="hinweis-box info"><ha-icon icon="mdi:information-outline"></ha-icon><div><b>Lohnfortzahlung und Krankengeld</b><p>Der Arbeitgeber zahlt bei derselben Krankheit bis zu 6 Wochen (42 Kalendertage) weiter, danach zahlt die Krankenkasse Krankengeld (höchstens 78 Wochen innerhalb von 3 Jahren). Krankmeldungen wegen derselben Krankheit werden zusammengerechnet – außer, es lagen 6 Monate dazwischen oder seit Beginn der ersten sind 12 Monate vergangen.</p>${this._quelle("efzg")}</div></div>`;
+  }
+
+  // ------------------------------------------------------------------ Tab: Kommunikation
+
+  _tab_kommunikation() {
+    const w = this._d?.wissen || {};
+    const alle = this._komm();
+    const f = this._kfilter; const q = norm(f.text);
+    const liste = alle.filter((c) => (!f.richtung || c.richtung === f.richtung) && (!f.grund || c.grund === f.grund) && (!f.kanal || c.kanal === f.kanal)
+      && (!f.jahr || String(c.datum || "").startsWith(f.jahr)) && (!q || this._treffer(norm([c.betreff, c.notiz, c.auszug, c.von, c.an].join(" ")), q)));
+    const jahr = heuteIso().slice(0, 4);
+    const letzte = alle[0];
+    const kacheln = [
+      this._kachel("Einträge", fmtZahl(alle.length, 0), `${fmtZahl(alle.filter((c) => String(c.datum || "").startsWith(jahr)).length, 0)} in ${jahr}`, "mdi:email-multiple-outline"),
+      this._kachel("von der Kasse", fmtZahl(alle.filter((c) => c.richtung === "eingang").length, 0), "Mails, Schreiben, Postfach", "mdi:arrow-down-bold-circle-outline"),
+      this._kachel("an die Kasse", fmtZahl(alle.filter((c) => c.richtung === "ausgang").length, 0), "eigene Mails, Anrufe, Anträge", "mdi:arrow-up-bold-circle-outline"),
+      this._kachel("Letzter Kontakt", datum(letzte?.datum), esc(w.gruende?.[letzte?.grund] || ""), "mdi:calendar"),
+    ].join("");
+    const zaehl = (fn) => { const c = {}; alle.forEach((x) => { const k = fn(x); if (k) c[k] = (c[k] || 0) + 1; }); return c; };
+    const opt = (wert, text, an) => `<option value="${esc(wert)}" ${an ? "selected" : ""}>${esc(text)}</option>`;
+    const nG = zaehl((c) => c.grund); const nK = zaehl((c) => c.kanal); const nJ = zaehl((c) => String(c.datum || "").slice(0, 4));
+    const filter = `<div class="filter">
+      <select data-filter="_kfilter.richtung">${opt("", "alle Richtungen", !f.richtung)}${Object.entries(w.richtungen || {}).map(([k, v]) => opt(k, v, f.richtung === k)).join("")}</select>
+      <select data-filter="_kfilter.grund">${opt("", "alle Gründe", !f.grund)}${Object.keys(nG).sort((a, b) => nG[b] - nG[a]).map((k) => opt(k, `${w.gruende?.[k] || k} (${nG[k]})`, f.grund === k)).join("")}</select>
+      <select data-filter="_kfilter.kanal">${opt("", "alle Wege", !f.kanal)}${Object.keys(nK).map((k) => opt(k, `${w.kanaele?.[k] || k} (${nK[k]})`, f.kanal === k)).join("")}</select>
+      <select data-filter="_kfilter.jahr">${opt("", "alle Jahre", !f.jahr)}${Object.keys(nJ).sort().reverse().map((k) => opt(k, `${k} (${nJ[k]})`, f.jahr === k)).join("")}</select>
+      <input type="search" data-filter="_kfilter.text" data-fokus="ktext" placeholder="Betreff, Text …" value="${esc(f.text)}"><span class="anzahl">${liste.length} Einträge</span></div>`;
+    const zeilen = liste.slice(0, this._offen.has("komm-alle") ? 2000 : 80).map((c) => {
+      const link = c.link ? `<a href="${esc(c.link)}" target="_blank" rel="noopener"><ha-icon icon="mdi:open-in-new"></ha-icon> öffnen</a>` : "";
+      return `<div class="komm" data-anker="c:${esc(c.id)}"><div class="l-datum">${datum(c.datum)}${c.zeit && String(c.zeit).length > 10 ? `<small>${esc(String(c.zeit).slice(11, 16))}</small>` : ""}</div>
+        <ha-icon class="richtung r-${esc(c.richtung)}" icon="${RICHTUNG_ICON[c.richtung] || "mdi:circle-small"}" title="${esc(w.richtungen?.[c.richtung] || "")}"></ha-icon>
+        <div class="l-inhalt"><div class="l-kopf"><b>${esc(c.betreff)}</b></div>
+          <div class="klein"><span class="chip"><ha-icon icon="${esc(w.gruende_icons?.[c.grund] || "mdi:tag-outline")}"></ha-icon>${esc(w.gruende?.[c.grund] || c.grund)}</span> <ha-icon class="mini" icon="${KANAL_ICON[c.kanal] || "mdi:dots-horizontal"}"></ha-icon> ${esc(w.kanaele?.[c.kanal] || c.kanal)}${c.von && c.richtung === "eingang" ? ` · ${esc(c.von)}` : ""}${(c.anhaenge || []).length ? ` · <ha-icon class="mini" icon="mdi:paperclip"></ha-icon>${c.anhaenge.length}` : ""}${this._person === "alle" && c.person && this._aktivePersonen.length > 1 ? ` · ${esc(this._personName(c.person))}` : ""}</div>
+          ${c.auszug ? `<div class="auszug">${esc(c.auszug)}</div>` : ""}${c.notiz ? `<div class="notiz"><ha-icon icon="mdi:note-text-outline"></ha-icon> ${esc(c.notiz)}</div>` : ""}
+          <div class="klein quelle-zeile">${esc(QUELLE_NAME[c.quelle] || c.quelle || "")} ${link}${c.eigen ? ` · <button class="link" data-aktion="komm-loeschen" data-id="${esc(c.id)}">löschen</button>` : ""}</div></div></div>`;
+    }).join("");
+    return `<div class="kacheln">${kacheln}</div>
+      <div class="diagramm-raster">${this._kommDiagramme(this._wHalb)}</div>
+      ${filter}<div class="komm-liste">${zeilen || `<div class="leer klein">Keine Einträge. Mails von und an die Kasse kommen über die IMAP-Integration, Schreiben aus Paperless.</div>`}</div>
+      ${liste.length > 80 && !this._offen.has("komm-alle") ? `<div class="mitte"><button class="knopf flach" data-aktion="aufklappen" data-id="komm-alle">alle ${liste.length} zeigen</button></div>` : ""}
+      <details class="neu"><summary>Eintrag hinzufügen (z. B. Telefonat)</summary>
+        <form data-form="kommunikation" class="formular">
+          <label>Datum<input type="date" name="datum" value="${heuteIso()}" required></label>
+          <label>Richtung<select name="richtung">${Object.entries(w.richtungen || {}).map(([k, v]) => `<option value="${esc(k)}" ${k === "ausgang" ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
+          <label>Weg<select name="kanal">${Object.entries(w.kanaele || {}).map(([k, v]) => `<option value="${esc(k)}" ${k === "telefon" ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
+          <label>Grund<select name="grund"><option value="">aus dem Betreff erkennen</option>${Object.entries(w.gruende || {}).map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join("")}</select></label>
+          ${this._personAuswahl("person", this._person !== "alle" ? this._person : "", "alle/keine")}
+          <label class="breit-feld">Betreff<input name="betreff" placeholder="z. B. Rückfrage zum Hilfsmittelantrag"></label>
+          <label class="breit-feld">Notiz<textarea name="notiz" rows="2" placeholder="Ergebnis, Ansprechpartner, Vorgangsnummer …"></textarea></label>
+          <div class="knoepfe"><button class="knopf" type="submit">Speichern</button></div>
+        </form></details>`;
+  }
+
+  // ------------------------------------------------------------------ Tab: Dokumente & Import
+
+  _tab_dokumente() {
+    const d = this._d || {};
+    const e = d.einstellungen || {};
+    const quellen = (d.status || {}).quellen || {};
+    const doks = this._doks();
+    const quelleZeile = (name, q, icon) => {
+      if (!q) return "";
+      const z = q.zustand || "–";
+      const teile = [];
+      if (q.dateien !== undefined) teile.push(`${q.dateien} Dateien`);
+      if (q.treffer !== undefined) teile.push(`${q.treffer} Treffer`);
+      if (q.relevant !== undefined) teile.push(`${q.relevant} ausgewertet`);
+      if (q.neu_gelesen) teile.push(`${q.neu_gelesen} neu gelesen`);
+      if (q.kommunikation) teile.push(`${q.kommunikation.treffer} Mails mit der Kasse`);
+      if (q.dokumente) teile.push(`${q.dokumente.treffer} Mails mit PDF`);
+      if ((q.ordner || []).length) teile.push(`Ordner: ${q.ordner.join(", ")}${q.automatisch ? " (automatisch gefunden)" : ""}`);
+      return `<tr><td><ha-icon class="mini" icon="${icon}"></ha-icon> ${esc(name)}${q.name ? ` <span class="klein">${esc(q.name)}</span>` : ""}</td><td>${z === "ok" ? this._status("gut", "verbunden", "mdi:check-circle-outline") : z === "fehler" ? this._status("kritisch", "Fehler", "mdi:alert-circle-outline") : `<span class="klein">${esc(z)}</span>`}</td><td class="klein">${esc(teile.join(" · "))}${q.text ? ` ${esc(q.text)}` : ""}</td></tr>`;
+    };
+    const liste = doks.map((x) => {
+      const icon = { leistungsauskunft: "mdi:file-table-outline", medikationsliste: "mdi:pill", patientenquittung: "mdi:receipt-text-outline", krankmeldung: "mdi:bed-outline", leer: "mdi:file-hidden" }[x.art] || "mdi:file-document-outline";
+      const oeffnen = x.quelle === "datei" ? `<button class="link" data-aktion="datei-oeffnen" data-name="${esc(x.key.slice(6))}"><ha-icon icon="mdi:open-in-new"></ha-icon> öffnen</button>`
+        : x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener"><ha-icon icon="mdi:open-in-new"></ha-icon> öffnen</a>` : "";
+      const bereiche = Object.entries(x.bereiche || {}).map(([b, n]) => `${esc(this._bName(b, true))} ${n}`).join(", ");
+      return `<div class="dok ${x.ausgeblendet ? "aus" : ""}"><ha-icon class="e-icon" icon="${icon}"></ha-icon>
+        <div class="l-inhalt"><div class="l-kopf"><b>${esc(x.titel)}</b>${this._chip(x.art_name)}${x.ausgeblendet ? this._chip("ausgeblendet", "mdi:eye-off-outline") : ""}</div>
+          <div class="klein">${esc(QUELLE_NAME[x.quelle] || x.quelle)}${x.datenstand ? ` · Datenstand ${datum(x.datenstand)}` : x.datum ? ` · ${datum(x.datum)}` : ""}${x.zeitraum?.von ? ` · Zeitraum ${zeitraum(x.zeitraum.von, x.zeitraum.bis)}` : ""}</div>
+          <div class="klein">${[x.zeilen ? `${mz(x.zeilen, "Leistung", "Leistungen")}${bereiche ? ` (${bereiche})` : ""}` : "", x.krankmeldungen ? mz(x.krankmeldungen, "Krankmeldung", "Krankmeldungen") : "", x.unsicher ? `${x.unsicher} unsicher gelesen` : "", x.weg === "text" ? "aus dem Text gelesen" : ""].filter(Boolean).join(" · ")}</div>
+          ${(x.hinweise || []).map((h) => `<div class="klein warn">${esc(h)}</div>`).join("")}
+          <div class="dok-aktionen">${oeffnen}
+            <span class="dok-person"><select data-dokperson="${esc(x.key)}"><option value="">Person: automatisch</option>${this._aktivePersonen.map((p) => `<option value="${esc(p.key)}" ${x.manuell_zugeordnet && x.person === p.key ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select><button class="link" data-aktion="dok-person" data-dok="${esc(x.key)}">zuordnen</button>${!x.manuell_zugeordnet && x.person ? ` <span class="klein">erkannt: ${esc(this._personName(x.person))}</span>` : ""}</span>
+            ${x.quelle === "datei" && e.paperless ? `<button class="link" data-aktion="an-paperless" data-dok="${esc(x.key)}"><ha-icon icon="mdi:send-outline"></ha-icon> an Paperless</button>` : ""}
+            <button class="link" data-aktion="dok-aus" data-dok="${esc(x.key)}" data-wert="${x.ausgeblendet ? "0" : "1"}"><ha-icon icon="${x.ausgeblendet ? "mdi:eye-outline" : "mdi:eye-off-outline"}"></ha-icon> ${x.ausgeblendet ? "einblenden" : "nicht auswerten"}</button></div>
+        </div></div>`;
+    }).join("");
+    return `<section class="ablage"><ha-icon icon="mdi:cloud-upload-outline"></ha-icon>
+        <div><b>PDF hierher ziehen oder auswählen</b><div class="klein">Leistungsauskunft, Patientenquittung, Medikationsliste oder Krankmeldung (AU). Die Datei wird im Home-Assistant-Ordner „${esc((e.ordner || "").split("/").pop() || "pebs_kk_leistungen")}“ gespeichert und sofort ausgewertet.</div></div>
+        <div class="ablage-knoepfe">${this._personAuswahl("hochladen_person", "", "Person automatisch erkennen")}<label class="knopf"><ha-icon icon="mdi:file-upload-outline"></ha-icon><span>Datei wählen</span><input type="file" accept=".pdf,application/pdf,.txt" multiple hidden></label></div>
+        <div class="hochgeladen klein"></div></section>
+      <details class="anleitung"><summary>Woher bekomme ich die Leistungsauskunft?</summary>
+        <ol class="klein-liste"><li>Die App der elektronischen Patientenakte (ePA) der Krankenkasse öffnen.</li><li>Unter den Dokumenten die Leistungsauskunft bzw. „Abrechnungsdaten der Krankenkasse“ öffnen – sie wird einmal im Jahr aktualisiert und reicht bis zu 10 Jahre zurück.</li><li>Als PDF speichern oder teilen – dann hier hochladen, in Paperless ablegen oder per Mail an das verbundene Postfach schicken.</li><li>Die Medikationsliste (E-Rezepte der letzten Monate) lässt sich ebenso als PDF exportieren; sie ergänzt Wirkstoff und Dosierung. Eine Patientenquittung mit Kosten gibt es auf Antrag bei der Kasse.</li></ol>
+        ${this._quelle("dak_la")}${this._quelle("vz_abrechnung")}</details>
+      <h3>Quellen</h3><div class="tab-scroll"><table class="liste"><tbody>
+        ${quelleZeile("Ordner in Home Assistant", quellen.ordner, "mdi:folder-outline")}${quelleZeile("Paperless-ngx", quellen.paperless, "mdi:file-search-outline")}${quelleZeile("Synology Drive", quellen.drive, "mdi:cloud-outline")}${quelleZeile("Mailpostfach", quellen.mail, "mdi:email-outline")}
+      </tbody></table></div>
+      <div class="klein">Zuletzt durchsucht: ${d.status?.letzter_abruf ? `${datum(d.status.letzter_abruf)} ${String(d.status.letzter_abruf).slice(11, 16)}` : "noch nicht"} · Quellen und Suchbegriffe unter Einstellungen → Geräte & Dienste → ${esc("peBs Krankenkassenleistungen")} → Konfigurieren.</div>
+      <h3>Dokumente <span class="klein">${doks.length}</span></h3><div class="dok-liste">${liste || `<div class="leer klein">Noch keine Dokumente.</div>`}</div>`;
+  }
+
+  // ------------------------------------------------------------------ Tab: Personen
+
+  _tab_personen() {
+    const d = this._d || {};
+    const alle = d.personen || [];
+    const aktiv = alle.filter((p) => !p.ziel); const zus = alle.filter((p) => p.ziel);
+    const haOpt = (gewaehlt) => `<option value="">keine</option>${(d.ha_personen || []).map((h) => `<option value="${esc(h.id)}" ${h.id === gewaehlt ? "selected" : ""}>${esc(h.name)}</option>`).join("")}`;
+    const karte = (p) => `<div class="eintrag person-karte" data-anker="p:${esc(p.key)}"><div class="e-kopf" data-aktion="aufklappen" data-id="p:${esc(p.key)}" tabindex="0">
+        <i class="punkt gross" style="background:${this._personFarbe(p.key)}"></i>
+        <div class="e-name"><b>${esc(p.name)}</b> ${p.manuell ? this._chip("selbst angelegt") : this._chip("aus Dokumenten erkannt", "mdi:file-account-outline")}
+          <div class="klein">${p.kvnr_maske ? `Versichertennummer ${esc(p.kvnr_maske)} · ` : ""}${mz(p.dokumente, "Dokument", "Dokumente")} · ${mz(p.leistungen, "Leistung", "Leistungen")}${p.leistungen ? ` · Datenstand ${datum(p.datenstand)}` : ""}${p.person_entity ? ` · verknüpft mit ${esc((d.ha_personen || []).find((h) => h.id === p.person_entity)?.name || p.person_entity)}` : ""}</div></div>
+        <ha-icon class="pfeil" icon="${this._offen.has(`p:${p.key}`) ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon></div>
+      ${this._offen.has(`p:${p.key}`) ? `<div class="detail"><form data-form="person" data-id="${esc(p.key)}" class="formular">
+        <label>Name<input name="name" value="${esc(p.name)}"></label>
+        <label>Person in Home Assistant<select name="person_entity">${haOpt(p.person_entity || "")}</select>${!p.person_entity && p.person_entity_vorschlag ? `<small>Vorschlag: ${esc((d.ha_personen || []).find((h) => h.id === p.person_entity_vorschlag)?.name || p.person_entity_vorschlag)}</small>` : ""}</label>
+        <label>Farbe<input type="color" name="farbe" value="${esc(p.farbe || this._personFarbe(p.key))}"></label>
+        <label>Zusammenführen in<select name="zusammenfuehren_in"><option value="">– nicht zusammenführen –</option>${aktiv.filter((x) => x.key !== p.key).map((x) => `<option value="${esc(x.key)}">${esc(x.name)}</option>`).join("")}</select><small>z. B. wenn dieselbe Person doppelt erkannt wurde</small></label>
+        <label class="breit-feld">Notiz<input name="notiz" value="${esc(p.notiz || "")}"></label>
+        <div class="knoepfe"><button class="knopf" type="submit">Speichern</button>${p.manuell ? `<button class="knopf flach" type="button" data-aktion="person-loeschen" data-id="${esc(p.key)}">Person löschen</button>` : ""}</div>
+      </form></div>` : ""}</div>`;
+    return `<div class="hinweis">Personen werden über die Versichertennummer in der Leistungsauskunft erkannt. Krankmeldungen, Mails und Schreiben ohne Versichertennummer werden über den Vornamen zugeordnet – sonst unter „Dokumente“ von Hand.</div>
+      <div class="personen-liste">${aktiv.map(karte).join("") || `<div class="leer klein">Noch keine Personen – sie entstehen mit der ersten Leistungsauskunft oder hier von Hand.</div>`}</div>
+      ${zus.length ? `<h3>Zusammengeführt</h3><ul class="klein-liste">${zus.map((p) => `<li>${esc(p.name)} → ${esc(this._personName(p.ziel))} <form data-form="person" data-id="${esc(p.key)}" class="inline"><input type="hidden" name="zusammenfuehren_in" value=""><button class="link" type="submit">trennen</button></form></li>`).join("")}</ul>` : ""}
+      <details class="neu" ${aktiv.length ? "" : "open"}><summary>Person anlegen</summary>
+        <form data-form="person" class="formular">
+          <label>Name<input name="name" required placeholder="Vorname Nachname"></label>
+          <label>Person in Home Assistant<select name="person_entity">${haOpt("")}</select></label>
+          <label>Farbe<input type="color" name="farbe" value="${this._farben[aktiv.length % 8]}"></label>
+          <div class="knoepfe"><button class="knopf" type="submit">Anlegen</button></div>
+          <small>Für Personen, deren Leistungsauskunft (noch) fehlt – z. B. um Krankmeldungen einzutragen.</small>
+        </form></details>`;
+  }
+
+  // ------------------------------------------------------------------ Stil
+
+  _css() {
+    const dunkel = this._dunkel;
+    return `
+      :host { display: block; --ink: var(--primary-text-color, ${dunkel ? "#efefef" : "#191919"}); --ink2: var(--secondary-text-color, ${dunkel ? "#9c9c9c" : "#666666"});
+        --gitter: ${dunkel ? "#303030" : "#e7e7e7"}; --basis: ${dunkel ? "#474747" : "#c2c2c2"}; --flaeche: var(--card-background-color, ${dunkel ? "#191919" : "#ffffff"});
+        --rand: ${dunkel ? "rgba(255,255,255,.10)" : "rgba(11,11,11,.10)"}; --akzent: var(--primary-color, #257de0); --leerfeld: ${dunkel ? "#262626" : "#f1f1f1"};
+        --wash: ${dunkel ? "rgba(255,255,255,.04)" : "rgba(11,11,11,.025)"}; --gut: ${dunkel ? "#53c556" : "#006c10"}; }
+      ha-card { padding: 12px 16px 8px; position: relative; color: var(--ink); }
+      .kopf { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+      .titel { font-size: 20px; font-weight: 600; }
+      .unter { color: var(--ink2); font-size: 12px; margin: 2px 0 6px; }
+      .warn { color: ${STATUS.kritisch}; }
+      .knoepfe { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; } .knoepfe.mitte, .mitte { justify-content: center; text-align: center; margin: 8px 0; }
+      .knopf { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--akzent); background: var(--akzent); color: var(--text-primary-color, #fff); border-radius: 18px; padding: 5px 12px; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+      .knopf.flach { background: transparent; color: var(--akzent); border-color: var(--rand); }
+      .knopf.klein { font-size: 12px; padding: 3px 9px; }
+      .knopf ha-icon { --mdc-icon-size: 18px; }
+      .knopf.dreht ha-icon { animation: drehen 1s linear infinite; } @keyframes drehen { to { transform: rotate(360deg); } }
+      .link { border: 0; background: none; color: var(--akzent); cursor: pointer; padding: 0; font: inherit; font-size: inherit; text-align: left; }
+      .link ha-icon, .links ha-icon { --mdc-icon-size: 15px; vertical-align: -2px; }
+      a { color: var(--akzent); text-decoration: none; }
+      .personen-wahl { display: flex; gap: 6px; flex-wrap: wrap; margin: 2px 0 8px; }
+      .pchip { border: 1px solid var(--rand); background: transparent; color: var(--ink); border-radius: 16px; padding: 4px 12px; font: inherit; font-size: 13px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+      .pchip.an { border-color: var(--akzent); background: color-mix(in srgb, var(--akzent) 12%, transparent); font-weight: 600; }
+      .pchip i, .punkt { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: 0; } .punkt.gross { width: 14px; height: 14px; flex: none; }
+      .suchzeile { display: flex; align-items: center; gap: 6px; border: 1px solid var(--rand); border-radius: 20px; padding: 2px 6px 2px 10px; margin: 4px 0; }
+      .suchzeile ha-icon { --mdc-icon-size: 18px; color: var(--ink2); }
+      .suchzeile input { border: 0; flex: 1; background: transparent; padding: 6px 2px; outline: none; }
+      .suchzeile .x { border: 0; background: none; cursor: pointer; color: var(--ink2); padding: 2px; }
+      .suchergebnis:not(:empty) { border: 1px solid var(--rand); border-radius: 12px; padding: 8px 10px; margin: 4px 0 8px; max-height: 420px; overflow: auto; }
+      .such-gruppen { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px 16px; }
+      .sg-kopf { font-weight: 600; font-size: 13px; margin-bottom: 2px; }
+      .treffer { display: flex; gap: 6px; align-items: center; width: 100%; border: 0; background: none; color: var(--ink); text-align: left; padding: 4px 6px; border-radius: 8px; cursor: pointer; font: inherit; font-size: 12px; }
+      .treffer:hover, .treffer:focus-visible { background: var(--wash); } .treffer.mehr { color: var(--akzent); }
+      .treffer span:not(.bchip) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .tabs { display: flex; gap: 4px; overflow-x: auto; padding: 4px 0 8px; border-bottom: 1px solid var(--rand); scrollbar-width: thin; }
+      .tab { display: inline-flex; align-items: center; gap: 4px; border: 0; background: transparent; color: var(--ink2); padding: 6px 10px; border-radius: 16px; cursor: pointer; white-space: nowrap; font: inherit; font-size: 13px; }
+      .tab.an { background: color-mix(in srgb, var(--akzent) 14%, transparent); color: var(--akzent); font-weight: 600; }
+      .tab ha-icon { --mdc-icon-size: 18px; }
+      .inhalt { padding-top: 8px; }
+      .meldung { background: color-mix(in srgb, var(--akzent) 12%, transparent); padding: 6px 10px; border-radius: 8px; margin-top: 8px; font-size: 13px; }
+      .fuss { color: var(--ink2); font-size: 11px; padding-top: 12px; text-align: center; }
+      h3 { font-size: 15px; margin: 18px 0 6px; } h4 { font-size: 13px; margin: 12px 0 4px; }
+      .leer { padding: 24px; text-align: center; color: var(--ink2); } .leer.klein { padding: 8px; font-size: 13px; } .leer ha-icon { --mdc-icon-size: 32px; }
+      .klein, small { font-size: 12px; color: var(--ink2); }
+      .gross { font-size: 22px; font-weight: 600; margin: 2px 0; }
+      .kacheln { display: grid; grid-template-columns: repeat(auto-fill, minmax(155px, 1fr)); gap: 8px; }
+      .kachel { border: 1px solid var(--rand); border-radius: 12px; padding: 10px; position: relative; min-width: 0; }
+      .kachel.klickbar { cursor: pointer; } .kachel.klickbar:hover { background: var(--wash); }
+      .kachel ha-icon { position: absolute; right: 8px; top: 8px; color: var(--ink2); --mdc-icon-size: 18px; }
+      .k-titel { font-size: 12px; color: var(--ink2); padding-right: 22px; } .k-wert { font-size: 22px; font-weight: 600; margin: 2px 0; } .k-unter { font-size: 11px; color: var(--ink2); overflow-wrap: anywhere; }
+      .raster { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; margin-top: 12px; }
+      .box { border: 1px solid var(--rand); border-radius: 12px; padding: 4px 12px 10px; min-width: 0; }
+      .box h4 { margin-top: 8px; }
+      ul.klein-liste, ul.diagnosen, ol.klein-liste { padding-left: 18px; margin: 4px 0; font-size: 13px; } ul.klein-liste li, ul.diagnosen li { margin: 2px 0; }
+      ul.termine { list-style: none; padding: 0; margin: 4px 0; font-size: 13px; }
+      ul.termine li { display: grid; grid-template-columns: minmax(80px, auto) 1fr; gap: 2px 10px; padding: 5px 0; border-bottom: 1px solid var(--rand); align-items: baseline; }
+      ul.termine li > .klein:last-child { grid-column: 2; }
+      .t-datum { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--ink2); font-size: 12px; }
+      .chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+      .echip { border: 1px solid var(--rand); background: transparent; color: var(--ink); border-radius: 14px; padding: 2px 9px; font: inherit; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 3px; }
+      .echip:hover { background: var(--wash); } .echip ha-icon { --mdc-icon-size: 14px; color: var(--ink2); }
+      .chip { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; border-radius: 10px; padding: 0 7px; border: 1px solid var(--rand); color: var(--ink2); white-space: nowrap; vertical-align: 1px; }
+      .chip ha-icon { --mdc-icon-size: 13px; }
+      .chip.aktuell { color: var(--akzent); border-color: color-mix(in srgb, var(--akzent) 45%, transparent); }
+      .chip.verdacht { color: ${dunkel ? "#f2a66f" : "#a6501d"}; border-color: ${STATUS.ernst}; } .chip.aus { text-decoration: line-through; }
+      .chip.st-dauerhaft { color: var(--ink); border-color: var(--basis); font-weight: 600; }
+      .bchip { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--ink2); white-space: nowrap; margin-right: 4px; }
+      .bchip i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; } .bchip ha-icon { --mdc-icon-size: 14px; }
+      .status { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 600; color: var(--ink); border: 1px solid var(--f); border-radius: 10px; padding: 0 7px 0 4px; white-space: nowrap; }
+      .status ha-icon { --mdc-icon-size: 14px; color: var(--f); }
+      .hinweis { font-size: 12px; color: var(--ink2); background: var(--wash); border-radius: 8px; padding: 6px 10px; margin: 8px 0; }
+      .hinweis-box { display: flex; gap: 10px; border: 1px solid var(--rand); border-left: 3px solid var(--ink2); border-radius: 10px; padding: 8px 10px; margin: 6px 0; }
+      .hinweis-box.pruefen { border-left-color: ${STATUS.ernst}; } .hinweis-box.warnung { border-left-color: ${STATUS.kritisch}; } .hinweis-box.info { border-left-color: var(--akzent); }
+      .hinweis-box > ha-icon { color: var(--ink2); --mdc-icon-size: 20px; flex: none; margin-top: 2px; }
+      .hinweis-box p { margin: 3px 0; font-size: 13px; }
+      .quellen { font-size: 11px; color: var(--ink2); margin: 3px 0; }
+      .diagramm { display: block; max-width: 100%; overflow: visible; }
+      .diagramm text { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+      .diagramm [tabindex]:focus { outline: none; } .diagramm rect[data-tip]:hover, .diagramm rect[data-tip]:focus { fill: var(--wash); }
+      .gitter { stroke: var(--gitter); stroke-width: 1; } .basis { stroke: var(--basis); stroke-width: 1; }
+      .achse { fill: var(--ink2); font-size: 11px; font-variant-numeric: tabular-nums; } .wert { fill: var(--ink); font-size: 11px; font-variant-numeric: tabular-nums; }
+      .ring { stroke: var(--flaeche); stroke-width: 2; }
+      .diagramm-raster { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 10px; }
+      .diagrammkarte { border: 1px solid var(--rand); border-radius: 12px; padding: 4px 12px 8px; min-width: 0; margin: 10px 0; }
+      .diagramm-raster .diagrammkarte { margin: 0; } .diagramm-raster .diagrammkarte.voll { grid-column: 1 / -1; }
+      .diagrammkarte h4 { margin: 8px 0 2px; }
+      .legende { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; margin: 6px 0; color: var(--ink2); }
+      .legende i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; } .legende i.linie { height: 2px; vertical-align: 3px; }
+      .skala { display: flex; align-items: center; gap: 2px; font-size: 11px; color: var(--ink2); margin: 4px 0; } .skala i { display: inline-block; width: 14px; height: 10px; } .skala span { margin: 0 4px; }
+      .tooltip { position: absolute; z-index: 5; max-width: 260px; background: var(--flaeche); color: var(--ink); border: 1px solid var(--rand); border-radius: 8px; padding: 6px 8px; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.18); pointer-events: none; }
+      .tooltip .tk { color: var(--ink2); margin-bottom: 2px; } .tooltip .tz { display: flex; align-items: center; gap: 5px; } .tooltip .tz b { font-variant-numeric: tabular-nums; }
+      .tooltip i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; } .tooltip .summe { border-top: 1px solid var(--rand); margin-top: 2px; padding-top: 2px; }
+      details summary { cursor: pointer; color: var(--akzent); font-size: 12px; margin: 4px 0; }
+      .tab-scroll { overflow-x: auto; }
+      table { border-collapse: collapse; width: 100%; font-size: 12px; } th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--rand); vertical-align: top; }
+      th { color: var(--ink2); font-weight: 600; } td.zahl, th.zahl { text-align: right; font-variant-numeric: tabular-nums; }
+      table.liste tr.klickbar { cursor: pointer; } table.liste tr.klickbar:hover { background: var(--wash); }
+      .fakten th { color: var(--ink2); font-weight: 400; width: 34%; }
+      .filter { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0 8px; }
+      .filter input[type=search] { min-width: 160px; flex: 1; }
+      select, input, textarea { font: inherit; font-size: 13px; padding: 4px 6px; border: 1px solid var(--rand); border-radius: 6px; background: var(--flaeche); color: var(--ink); box-sizing: border-box; max-width: 100%; }
+      input[type=color] { padding: 0 2px; height: 30px; width: 60px; }
+      .anzahl { font-size: 12px; color: var(--ink2); margin-left: auto; } .anzahl-zeile { font-size: 12px; color: var(--ink2); margin-bottom: 4px; }
+      .jahr-kopf { position: sticky; top: 0; background: var(--flaeche); font-weight: 600; font-size: 13px; padding: 8px 0 4px; border-bottom: 1px solid var(--basis); z-index: 1; }
+      .leistung, .km, .komm, .dok { display: flex; gap: 10px; padding: 8px 2px; border-bottom: 1px solid var(--rand); }
+      .l-datum { min-width: 92px; max-width: 110px; flex: none; font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+      .l-datum small { display: block; }
+      .l-inhalt { flex: 1; min-width: 0; font-size: 13px; }
+      .l-kopf { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+      .icd { font-variant-numeric: tabular-nums; font-weight: 600; } .icd-gross { font-weight: 700; font-size: 13px; min-width: 42px; color: var(--ink); }
+      .geld { color: var(--ink); } .quelle-zeile { margin-top: 2px; }
+      .auszug { font-size: 12px; color: var(--ink2); margin-top: 2px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+      .notiz { font-size: 12px; margin: 4px 0; } .notiz ha-icon, ha-icon.mini { --mdc-icon-size: 14px; color: var(--ink2); vertical-align: -2px; }
+      .richtung { --mdc-icon-size: 20px; color: var(--ink2); flex: none; } .richtung.r-eingang { color: var(--akzent); }
+      .eintrag { border: 1px solid var(--rand); border-radius: 12px; margin: 6px 0; } .eintrag.frueher { opacity: .82; }
+      .e-kopf { display: flex; gap: 10px; align-items: center; padding: 8px 10px; cursor: pointer; }
+      .e-kopf:hover { background: var(--wash); border-radius: 12px; }
+      .e-icon { color: var(--ink2); --mdc-icon-size: 20px; flex: none; }
+      .e-name { flex: 1; min-width: 0; } .e-name b { font-size: 14px; }
+      .e-chips { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+      .pfeil { color: var(--ink2); --mdc-icon-size: 20px; flex: none; }
+      .detail { padding: 0 12px 10px 14px; border-top: 1px solid var(--rand); }
+      .links { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; margin: 8px 0; }
+      .dosis-liste { display: flex; flex-direction: column; }
+      .dosis { display: flex; gap: 8px; align-items: baseline; padding: 5px 0; border-bottom: 1px solid var(--rand); font-size: 13px; }
+      .dosis ha-icon { --mdc-icon-size: 16px; color: var(--ink2); flex: none; align-self: center; }
+      .kette { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+      .glied { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+      .glied span { width: 28px; height: 28px; border-radius: 8px; background: color-mix(in srgb, var(--f) 18%, transparent); border: 2px solid var(--f); display: flex; align-items: center; justify-content: center; }
+      .glied ha-icon { --mdc-icon-size: 16px; color: var(--ink); }
+      .ablage { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; border: 2px dashed var(--basis); border-radius: 14px; padding: 14px; margin: 4px 0 8px; }
+      .ablage.ueber { border-color: var(--akzent); background: color-mix(in srgb, var(--akzent) 8%, transparent); }
+      .ablage > ha-icon { --mdc-icon-size: 32px; color: var(--akzent); }
+      .ablage > div:nth-child(2) { flex: 1; min-width: 200px; }
+      .ablage-knoepfe { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .ablage-knoepfe label { font-size: 12px; color: var(--ink2); display: flex; flex-direction: column; }
+      .ablage-knoepfe label.knopf { flex-direction: row; color: var(--text-primary-color, #fff); font-size: 13px; }
+      .hochgeladen { width: 100%; }
+      .dok.aus { opacity: .6; }
+      .dok-aktionen { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: 12px; margin-top: 4px; }
+      .dok-person { display: inline-flex; gap: 6px; align-items: center; } .dok-person select { font-size: 12px; padding: 2px 4px; max-width: 200px; }
+      .formular { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px 10px; margin: 8px 0; font-size: 12px; }
+      .formular label { display: flex; flex-direction: column; gap: 2px; color: var(--ink2); } .formular label.zeile { flex-direction: row; align-items: center; gap: 6px; }
+      .formular .breit-feld, .formular .knoepfe, .formular > small { grid-column: 1 / -1; }
+      form.inline { display: inline; }
+      details.neu, details.bearbeiten, details.anleitung { margin: 10px 0; }
+      .willkommen { text-align: center; padding: 18px 8px; } .willkommen > ha-icon { --mdc-icon-size: 40px; color: var(--akzent); } .willkommen p { max-width: 560px; margin: 8px auto; font-size: 13px; }
+      @media (max-width: 520px) { .breit { display: none; } .l-datum { min-width: 74px; } .kacheln { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); } }
+      @media print { .tabs, .knoepfe, .suchzeile, details.bearbeiten, form, .ablage { display: none; } }
+    `;
+  }
+}
+
+if (!customElements.get("pebs-kk-leistungen-karte")) {
+  customElements.define("pebs-kk-leistungen-karte", PebsKKLeistungenKarte);
+  window.customCards = window.customCards || [];
+  window.customCards.push({ type: "pebs-kk-leistungen-karte", name: "peBs Krankenkassenleistungen", description: "Leistungen, Erkrankungen, Medikamente mit Dosisänderungen, Krankmeldungen, Kommunikation mit der Kasse und viele Diagramme", preview: false });
+  console.info(`%c peBs Krankenkassenleistungen %c ${VERSION} `, "background:#257de0;color:#fff;border-radius:3px 0 0 3px", "background:#191919;color:#fff;border-radius:0 3px 3px 0");
+}

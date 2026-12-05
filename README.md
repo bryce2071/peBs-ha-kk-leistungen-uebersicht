@@ -1,0 +1,147 @@
+# peBs Krankenkassenleistungen
+
+Die jährliche **Leistungsauskunft der Krankenkasse** (z. B. DAK-Gesundheit, aus der App der elektronischen
+Patientenakte) in Home Assistant auswerten: alle Leistungen als Liste, **Erkrankungen** mit dem Datum der ersten
+Diagnose, **Medikamente** mit Anwendung, Rezeptabständen und **Dosisänderungen**, Ärzte und Einrichtungen,
+**Zahnarzt-Bonusheft**, **Krankmeldungen** mit Summen der Krankheitstage und die **Kommunikation mit der Kasse** –
+für mehrere Personen, mit Suche und vielen Diagrammen.
+
+*English: Evaluates the yearly statement of benefits of a German statutory health insurer (e.g. DAK-Gesundheit, from
+the ePA app) in Home Assistant: every billed service as a list, conditions with first diagnosis, medicines with use,
+refill intervals and dose changes, doctors, dental bonus booklet, sick notes with sums of sick days and the
+communication with the insurer – for several people, with search and many charts. Sources: upload, Paperless-ngx,
+Synology Drive (WebDAV), mailbox (IMAP). German user interface. Not medical advice.*
+
+> Sachliche Auswertung der Abrechnungsdaten mit Quellen – **keine ärztliche Beratung**. Diagnosen stammen aus der
+> Abrechnung der Praxen und können ungenau sein; maßgeblich sind Arzt, Apotheke und Kasse.
+
+## Funktionen
+
+- **Dokumente holen:** hochladen direkt in der Karte (Ziehen & Ablegen), aus **Paperless-ngx** (Volltextsuche,
+  Zugang aus der vorhandenen Integration), aus Ordnern in **Synology Drive** (über die WebDAV-Integration, passende
+  Ordner werden auf Wunsch selbst gesucht) und als PDF-Anhang aus dem **Mailpostfach** (IMAP-Integration, nur
+  lesend). Hochgeladene Dateien lassen sich auf Knopfdruck zusätzlich an Paperless senden.
+- **Erkannte Unterlagen:** Leistungsauskunft (Krankenhaus, Zahnarzt, Ärzte, Arzneimittel, Hilfsmittel – auch über
+  viele Seiten mit mehrzeiligen Zellen), Patientenquittung (Kosten, Zuzahlungen, auch aus der Texterkennung),
+  Medikationsliste der ePA (Wirkstoff, Stärke, Dosierung), Krankmeldungen (AU) und Schreiben der Kasse. Mehrere
+  Jahres-Auskünfte werden zusammengeführt, doppelte Zeilen entfernt.
+- **Leistungen:** alle Zeilen mit Datum, Bereich, Praxis und Fachrichtung, Diagnosen (mit Zusatz G/V/A/Z und Seite),
+  Leistungen (BEMA, OPS, Hilfsmittelnummer), Arzneimitteln (PZN, Menge) und Kosten – Filter nach Bereich, Jahr und
+  Quelle, CSV-Export und Druck.
+- **Erkrankungen:** je ICD-Kategorie erste und letzte Diagnose, Quartale, Status (dauerhaft, mehrfach, einmalig,
+  Verdacht), aktuell ja/nein, behandelnde Ärzte, passende Medikamente, Link zur Erklärung auf gesund.bund.de.
+  Dazu: aus Medikamenten abgeleitete Anwendungen (wenn eine passende Diagnose fehlt) und ausgeschlossene Diagnosen.
+- **Medikamente und Rezepte:** Wirkstoff, Gruppe und übliche Anwendung (eingebaute Liste mit rund 300 Wirkstoffen,
+  optional KI-Recherche für unbekannte Mittel), erstes und letztes Rezept, Packungen, üblicher Abstand und das
+  geschätzt **nächste Rezept**, letztes Rezept mit allen Mitteln, Verordner und Apotheke.
+- **Dosisänderungen:** wann sich die Wirkstärke oder – mit Medikationsliste – die Tagesdosis geändert hat und um
+  wie viel (z. B. „5 mg → 10 mg (+100 %)“); ein Wechsel der Tablettenstärke bei gleicher Tagesdosis wird als solcher
+  erkannt, ebenso abwechselnd verordnete Stärken. Verlauf als Diagramm.
+- **Ärzte und Einrichtungen:** Praxen, Zahnärzte, Krankenhäuser, Apotheken, Hilfsmittellieferanten mit Kontakten,
+  Behandlungsfällen, Rezepten und Diagnosen; Fachrichtung aus der Arztnummer.
+- **Zahnarzt:** Kontrolle je Kalenderjahr als **Bonusheft-Kette**, Zuschuss zum Zahnersatz bis Ende 2026 und ab 2027.
+- **Krankmeldungen:** aus Dokumenten (AU-Bescheinigungen, Listen von AU-Zeiten) oder von Hand eingetragen;
+  **Krankheitstage je Jahr** (Kalender- und Arbeitstage mit den Feiertagen des Bundeslands), Krankheitsfälle
+  (zusammenhängende Krankmeldungen), längster Fall, Hinweise zur 6-Wochen-Grenze.
+- **Kommunikation mit der Kasse:** Mails von und an die Kasse, Nachrichten im Online-Postfach, Schreiben aus
+  Paperless und eigene Einträge (z. B. Telefonate) mit Datum, Richtung, Weg und **Grund** – mit Filtern.
+- **Mehrere Personen:** automatisch über die Versichertennummer getrennt; weitere Personen lassen sich anlegen,
+  umbenennen, mit einer Person in Home Assistant verknüpfen und zusammenführen.
+- **Suche** über alles: Medikament, Diagnose, ICD-Code, Arzt, Datum, Betreff.
+- **Diagramme** (je mit Tooltip und Tabellenansicht, hell und dunkel): Leistungen je Jahr nach Bereich, Arztbesuche je
+  Quartal und nach Monat, Wärmebild Leistungen je Monat, Packungen je Jahr, Medikamente nach Wirkstoffgruppe,
+  Medikamente und Erkrankungen im Zeitverlauf, Erkrankungen nach ICD-Kapitel, Fachrichtungen, häufigste Praxen,
+  Krankheitstage je Jahr (auch je Person) und nach Monat, Krankenhaustage, Kosten und Zuzahlungen je Jahr,
+  Kommunikation je Jahr und nach Grund, Bonusheft-Kette, Dosisverläufe.
+- **Hinweise:** Datenstand und wann die nächste Auskunft zu erwarten ist, fehlende Zahnarzt-Kontrolle,
+  Dosisänderungen, bald fällige Rezepte, lange Krankheitsfälle, hohe Zuzahlungen – mit Quelle.
+
+## Installation
+
+1. Im Home-Assistant-Marketplace (HACS) dieses Repository als benutzerdefiniertes Repository (Integration)
+   hinzufügen, herunterladen und Home Assistant neu starten.
+2. Einstellungen → Geräte & Dienste → Integration hinzufügen → **peBs Krankenkassenleistungen**.
+3. Schritte: Krankenkasse und Personen (Erkennungswort, Mail-Domains, Bundesland, Datenschutz) → Quellen
+   (Paperless-ngx, Synology Drive/WebDAV, IMAP-Postfach, Intervall) → Recherche (optional KI-Aufgabe).
+4. Karte auf einem Dashboard: `type: custom:pebs-kk-leistungen-karte` (wird automatisch geladen, keine Ressource
+   nötig). Optionen: `tab` (Start-Reiter, z. B. `krankmeldungen`), `person` (Schlüssel oder `person.xyz`), `titel`.
+
+Die Leistungsauskunft bekommst du in der ePA-App der Kasse: Leistungsauskunft bzw. Abrechnungsdaten öffnen und als
+PDF speichern oder teilen – dann in der Karte hochladen, in Paperless ablegen oder an das verbundene Postfach
+schicken. Sie wird einmal im Jahr aktualisiert und reicht bis zu 10 Jahre zurück.
+
+## Datenschutz
+
+- **Gesundheitsdaten:** Standardmäßig sehen nur Administratoren die Daten in der Karte (Websocket) und dürfen die
+  Dienste nutzen. Zustände von Sensoren und Kalendern sind in Home Assistant für alle Benutzer sichtbar – sie zeigen
+  deshalb nur Daten und Zahlen; Namen von Medikamenten, Ärzten und Diagnosen erscheinen dort nur, wenn „nur
+  Administratoren“ ausgeschaltet ist. Attribute werden nicht aufgezeichnet.
+- Es werden **keine Zugangsdaten** gespeichert – genutzt werden die Zugänge der Integrationen Paperless-ngx, WebDAV
+  und IMAP. Gelesen wird nur (Mails mit `BODY.PEEK`, ohne Markierungen zu ändern); einzige Ausnahme ist „an
+  Paperless senden“ auf Knopfdruck.
+- Die Auswertung liegt lokal im Speicher von Home Assistant (`.storage`), hochgeladene PDFs im Ordner
+  `pebs_kk_leistungen` im Konfigurationsverzeichnis. Versichertennummern werden nur gekürzt angezeigt.
+- Die optionale KI-Recherche schickt nur den **Handelsnamen** eines unbekannten Mittels an die gewählte KI-Aufgabe –
+  keine Namen, Diagnosen oder Daten.
+- Die Diagnose-Funktion (Dienst `diagnose`, Diagnosedaten der Integration) liefert nur Zählwerte – ohne Namen,
+  Diagnosen oder Medikamente.
+
+## Entitäten
+
+| Entität | Inhalt |
+|---|---|
+| `sensor.pebs_kk_status` | Zustand der Läufe, Quellen, Meldungen |
+| `sensor.pebs_kk_datenstand` | Datenstand der neuesten Leistungsauskunft |
+| `sensor.pebs_kk_kommunikation` | Einträge der Kommunikation mit der Kasse |
+| je Person | Leistungen gesamt, letztes Rezept, nächstes Rezept (geschätzt), letzter Arztbesuch, aktuelle Erkrankungen, Krankheitstage dieses Jahr, Zuschuss Zahnersatz, Dosisänderungen (12 Monate) |
+| `calendar.pebs_kk_gesundheit` | Krankmeldungen, Krankenhaus, Rezepte, Zahnarzt, Arztbesuche, Kommunikation, geschätzte nächste Rezepte |
+| `button.pebs_kk_aktualisieren`, `button.pebs_kk_neu_einlesen` | Quellen jetzt durchsuchen bzw. alles neu einlesen |
+
+## Dienste
+
+| Dienst | Zweck |
+|---|---|
+| `aktualisieren`, `neu_einlesen` | Quellen durchsuchen und auswerten |
+| `daten`, `diagnose`, `probelauf` | Auswertung abrufen, Zählwerte prüfen, Text testweise auswerten |
+| `datei_importieren` | PDF aus einem freigegebenen Ordner übernehmen |
+| `person_speichern` | Person anlegen, umbenennen, verknüpfen, zusammenführen, löschen |
+| `medikament_speichern`, `erkrankung_speichern` | eigene Angaben (Anwendung, Name, Notiz, ausblenden) |
+| `krankmeldung_speichern`, `krankmeldung_loeschen` | Krankmeldungen von Hand |
+| `kommunikation_speichern`, `kommunikation_loeschen` | eigene Einträge zur Kommunikation |
+| `dokument_zuordnen`, `dokument_entfernen`, `an_paperless_senden` | Dokumente verwalten |
+
+## So wird gerechnet
+
+- **Erstmals festgestellt:** erste Diagnose in den vorliegenden Daten. Steht sie schon am Anfang der Daten, heißt es
+  „mindestens seit“. Verdachtsdiagnosen (V) und ausgeschlossene (A) zählen getrennt.
+- **Dauerhaft:** in mindestens vier Quartalen über mehr als ein Jahr oder in mindestens drei Jahren diagnostiziert;
+  **aktuell:** Diagnose in den letzten 12 Monaten vor dem Datenstand.
+- **Nächstes Rezept:** letztes Rezept plus der übliche Abstand (Median) – eine Schätzung; neuere E-Rezepte fehlen in
+  der Auskunft oft noch.
+- **Dosisänderung:** Wechsel der Wirkstärke zwischen Verordnungsphasen; mit Dosierangabe der Medikationsliste auch
+  die Tagesdosis. Abwechselnd verordnete Stärken gelten nicht als Änderung.
+- **Krankheitstage:** Kalendertage von Beginn bis Ende jeder Krankmeldung, Arbeitstage ohne Wochenenden und
+  gesetzliche Feiertage des Bundeslands; aneinander anschließende Krankmeldungen (auch über Wochenenden) einer
+  Person bilden einen Krankheitsfall.
+- **Bonusheft:** eine Kontrolluntersuchung (BEMA 01) je Kalenderjahr; Zuschuss bis Ende 2026 60/70/75 %, ab 2027
+  50/60/65 %.
+
+## Quellen
+
+- DAK-Gesundheit: [Leistungsauskunft in der ePA](https://www.dak.de/dak/ihr-anliegen/epa/epa-leistungsauskunft-krankenkasse_93928)
+- Verbraucherzentrale: [Abrechnungsdaten der gesetzlichen Krankenversicherung](https://www.verbraucherzentrale.de/wissen/gesundheit-pflege/krankenversicherung/abrechnungsdaten-der-gesetzlichen-krankenversicherung-was-ist-das-und-was-steht-darin-125509)
+- gesund.bund.de: [ICD-Code-Suche](https://gesund.bund.de/icd-code-suche/e)
+- KBV: [Arztnummer und Fachgruppen](https://applications.kbv.de/pdf/S_BAR2_ARZTNRFACHGRUPPE_V1.03.pdf)
+- GKV-Spitzenverband: [Hilfsmittelverzeichnis](https://www.gkv-spitzenverband.de/krankenversicherung/hilfsmittel/hilfsmittelverzeichnis/fortschreibungen_der_produktgruppen/fortschreibungen_der_produktgruppen.jsp)
+- Verbraucherzentrale: [Zuschuss zum Zahnersatz](https://www.verbraucherzentrale.de/wissen/gesundheit-pflege/krankenversicherung/mehr-zuschuss-beim-zahnersatz-50645)
+- Bundesregierung: [Finanzreform der GKV (ab 2027)](https://www.bundesregierung.de/breg-de/aktuelles/gesundheitsreform-kabinett-2425916)
+- [§ 62 SGB V](https://www.gesetze-im-internet.de/sgb_5/__62.html) (Belastungsgrenze),
+  [§ 3 Entgeltfortzahlungsgesetz](https://www.gesetze-im-internet.de/entgfg/__3.html)
+
+## Entwicklung
+
+Die Logik (Lesen der Dokumente, Auswertung, Kalender) läuft ohne Home Assistant und ist getestet:
+`pip install pytest pyyaml pypdf reportlab` und `python -m pytest tests`. Alle Beispieldokumente in `tests/` sind
+erfunden.
+
+Lizenz: MIT

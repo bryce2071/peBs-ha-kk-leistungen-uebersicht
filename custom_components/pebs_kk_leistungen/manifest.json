@@ -1,0 +1,15 @@
+{
+  "domain": "pebs_kk_leistungen",
+  "name": "peBs Krankenkassenleistungen",
+  "after_dependencies": ["ai_task", "imap", "paperless_ngx", "person", "webdav"],
+  "codeowners": ["@bryce2071"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http", "websocket_api"],
+  "documentation": "https://github.com/bryce2071/peBs-ha-kk-leistungen-uebersicht",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/bryce2071/peBs-ha-kk-leistungen-uebersicht/issues",
+  "requirements": ["pypdf>=4.0.0"],
+  "single_config_entry": true,
+  "version": "1.0.0"
+}

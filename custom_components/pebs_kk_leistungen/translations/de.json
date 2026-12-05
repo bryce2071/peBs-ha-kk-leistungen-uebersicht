@@ -1,0 +1,451 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "peBs Krankenkassenleistungen",
+        "description": "Krankenkasse und Personen. Die Leistungsauskunft lädst du später in der Karte hoch – oder sie wird in Paperless, Synology Drive oder im Postfach gefunden. Alles lässt sich unter „Konfigurieren“ ändern.",
+        "data": {
+          "kasse": "Krankenkasse",
+          "kasse_muster": "Erkennungswort der Kasse",
+          "mail_domains": "Mail-Domains der Kasse",
+          "personen": "Personen im Haushalt",
+          "bundesland": "Bundesland",
+          "nur_admins": "Nur Administratoren sehen die Daten"
+        },
+        "data_description": {
+          "kasse": "Name für die Anzeige, z. B. DAK-Gesundheit.",
+          "kasse_muster": "Wörter, an denen Schreiben der Kasse erkannt werden (mit Komma getrennt), z. B. DAK.",
+          "mail_domains": "Absender- bzw. Empfänger-Domains für die Kommunikation, z. B. dak.de, bitmarck.de (mit Komma getrennt).",
+          "personen": "Für die Zuordnung: Der Vorname wird in Dokumenten und Mails gesucht. Mehrere Personen werden außerdem über die Versichertennummer getrennt.",
+          "bundesland": "Für Feiertage – daraus werden die Arbeitstage der Krankmeldungen berechnet.",
+          "nur_admins": "Empfohlen: Gesundheitsdaten nur für Administratoren in der Karte und den Diensten. Sensoren und Kalender zeigen dann nur Daten und Zahlen, keine Medikamente, Ärzte oder Diagnosen."
+        }
+      },
+      "quellen": {
+        "title": "Quellen",
+        "description": "Wo liegen Leistungsauskünfte, Krankmeldungen und Schreiben der Kasse? Es werden nur die Zugänge der vorhandenen Integrationen genutzt.",
+        "data": {
+          "paperless_eintrag": "Paperless-ngx",
+          "paperless_suche": "Suche in Paperless",
+          "webdav_eintrag": "Synology Drive (WebDAV)",
+          "drive_ordner": "Ordner in Synology Drive",
+          "imap_eintrag": "Mailpostfach (IMAP)",
+          "intervall_stunden": "Quellen durchsuchen alle"
+        },
+        "data_description": {
+          "paperless_eintrag": "Zugang aus der Integration Paperless-ngx (das Token wird nicht kopiert).",
+          "paperless_suche": "Volltextsuche nach Leistungsauskunft, Patientenquittung, Medikationsliste. Krankmeldungen (AU) und Schreiben der Kasse werden zusätzlich gesucht.",
+          "webdav_eintrag": "Zugang aus der Integration WebDAV (z. B. Synology Drive).",
+          "drive_ordner": "Ein Ordner je Zeile oder mit Komma getrennt, z. B. /home/Drive/Krankenkasse. Leer = passende Ordner automatisch suchen (Namen wie Krankenkasse, Gesundheit, Arzt, Krankmeldung).",
+          "imap_eintrag": "Zugang aus der Integration IMAP – gelesen werden nur Mails von/an die Kasse und PDF-Anhänge mit Leistungsdaten; nichts wird verändert.",
+          "intervall_stunden": "Stunden zwischen zwei Durchläufen."
+        }
+      },
+      "recherche": {
+        "title": "Recherche",
+        "description": "Die eingebaute Wirkstoffliste ordnet die meisten Medikamente selbst ein (Wirkstoff, Gruppe, Anwendung). Optional hilft eine KI-Aufgabe bei unbekannten Mitteln.",
+        "data": {
+          "ki_aufgabe": "KI-Aufgabe für unbekannte Medikamente",
+          "ki_max": "Höchstens je Durchlauf"
+        },
+        "data_description": {
+          "ki_aufgabe": "Optional. Medikamente, die die eingebaute Wirkstoffliste nicht kennt, werden über diese KI-Aufgabe (ai_task) eingeordnet. Dabei geht nur der Handelsname des Mittels an den gewählten Dienst – keine Namen, Diagnosen oder Daten.",
+          "ki_max": "Anfragen je Durchlauf (0 = keine)."
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "peBs Krankenkassenleistungen ist schon eingerichtet – weitere Personen legst du in der Karte an."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "peBs Krankenkassenleistungen",
+        "description": "Was möchtest du einstellen?",
+        "menu_options": {
+          "kasse": "Krankenkasse, Personen und Datenschutz",
+          "quellen": "Quellen (Paperless, Synology Drive, Mails)",
+          "recherche": "Recherche (KI-Aufgabe)"
+        }
+      },
+      "kasse": {
+        "title": "Krankenkasse und Personen",
+        "data": {
+          "kasse": "Krankenkasse",
+          "kasse_muster": "Erkennungswort der Kasse",
+          "mail_domains": "Mail-Domains der Kasse",
+          "personen": "Personen im Haushalt",
+          "bundesland": "Bundesland",
+          "nur_admins": "Nur Administratoren sehen die Daten"
+        },
+        "data_description": {
+          "kasse": "Name für die Anzeige, z. B. DAK-Gesundheit.",
+          "kasse_muster": "Wörter, an denen Schreiben der Kasse erkannt werden (mit Komma getrennt), z. B. DAK.",
+          "mail_domains": "Absender- bzw. Empfänger-Domains für die Kommunikation, z. B. dak.de, bitmarck.de (mit Komma getrennt).",
+          "personen": "Für die Zuordnung: Der Vorname wird in Dokumenten und Mails gesucht. Mehrere Personen werden außerdem über die Versichertennummer getrennt.",
+          "bundesland": "Für Feiertage – daraus werden die Arbeitstage der Krankmeldungen berechnet.",
+          "nur_admins": "Empfohlen: Gesundheitsdaten nur für Administratoren in der Karte und den Diensten. Sensoren und Kalender zeigen dann nur Daten und Zahlen, keine Medikamente, Ärzte oder Diagnosen."
+        }
+      },
+      "quellen": {
+        "title": "Quellen",
+        "data": {
+          "paperless_eintrag": "Paperless-ngx",
+          "paperless_suche": "Suche in Paperless",
+          "webdav_eintrag": "Synology Drive (WebDAV)",
+          "drive_ordner": "Ordner in Synology Drive",
+          "imap_eintrag": "Mailpostfach (IMAP)",
+          "intervall_stunden": "Quellen durchsuchen alle"
+        },
+        "data_description": {
+          "paperless_eintrag": "Zugang aus der Integration Paperless-ngx (das Token wird nicht kopiert).",
+          "paperless_suche": "Volltextsuche nach Leistungsauskunft, Patientenquittung, Medikationsliste. Krankmeldungen (AU) und Schreiben der Kasse werden zusätzlich gesucht.",
+          "webdav_eintrag": "Zugang aus der Integration WebDAV (z. B. Synology Drive).",
+          "drive_ordner": "Ein Ordner je Zeile oder mit Komma getrennt, z. B. /home/Drive/Krankenkasse. Leer = passende Ordner automatisch suchen (Namen wie Krankenkasse, Gesundheit, Arzt, Krankmeldung).",
+          "imap_eintrag": "Zugang aus der Integration IMAP – gelesen werden nur Mails von/an die Kasse und PDF-Anhänge mit Leistungsdaten; nichts wird verändert.",
+          "intervall_stunden": "Stunden zwischen zwei Durchläufen."
+        }
+      },
+      "recherche": {
+        "title": "Recherche",
+        "data": {
+          "ki_aufgabe": "KI-Aufgabe für unbekannte Medikamente",
+          "ki_max": "Höchstens je Durchlauf"
+        },
+        "data_description": {
+          "ki_aufgabe": "Optional. Medikamente, die die eingebaute Wirkstoffliste nicht kennt, werden über diese KI-Aufgabe (ai_task) eingeordnet. Dabei geht nur der Handelsname des Mittels an den gewählten Dienst – keine Namen, Diagnosen oder Daten.",
+          "ki_max": "Anfragen je Durchlauf (0 = keine)."
+        }
+      }
+    }
+  },
+  "selector": {
+    "richtung": {
+      "options": {
+        "eingang": "von der Kasse",
+        "ausgang": "an die Kasse",
+        "dokument": "Dokument"
+      }
+    },
+    "kanal": {
+      "options": {
+        "telefon": "Telefon",
+        "email": "E-Mail",
+        "brief": "Brief/Dokument",
+        "app": "App/Online-Postfach",
+        "persoenlich": "Persönlich",
+        "sonstiges": "Sonstiges"
+      }
+    },
+    "au_art": {
+      "options": {
+        "erst": "Erstbescheinigung",
+        "folge": "Folgebescheinigung"
+      }
+    },
+    "grund": {
+      "options": {
+        "newsletter": "Newsletter & Werbung",
+        "postfach": "Nachricht im Online-Postfach",
+        "epa": "ePA, App & Sicherheit",
+        "leistungsauskunft": "Leistungsauskunft & Patientenquittung",
+        "au": "Krankmeldung & Krankengeld",
+        "hilfsmittel": "Hilfsmittel",
+        "medikation": "Rezepte & Medikation",
+        "bescheinigung": "Bescheinigung",
+        "karte": "Gesundheitskarte",
+        "beitrag": "Beitrag & Mitgliedschaft",
+        "stammdaten": "Adresse & persönliche Daten",
+        "erstattung": "Erstattung & Zuzahlung",
+        "antrag": "Antrag & Bescheid",
+        "bonus": "Bonusprogramm & Vorsorge",
+        "beratung": "Beratung & Termin",
+        "umfrage": "Umfrage",
+        "sonstiges": "Sonstiges"
+      }
+    }
+  },
+  "services": {
+    "aktualisieren": {
+      "name": "Jetzt aktualisieren",
+      "description": "Durchsucht Ordner, Paperless, Synology Drive und Mails neu und wertet alles aus."
+    },
+    "neu_einlesen": {
+      "name": "Alles neu einlesen",
+      "description": "Liest alle Dokumente und Mails erneut (z. B. nach einem Update des Auslesens)."
+    },
+    "daten": {
+      "name": "Daten abrufen",
+      "description": "Liefert die komplette Auswertung (für die Karte und Automationen)."
+    },
+    "diagnose": {
+      "name": "Diagnose",
+      "description": "Zählwerte je Dokument (Zeilen, Bereiche, unsichere Stellen) – ohne Namen, Diagnosen oder Medikamente."
+    },
+    "probelauf": {
+      "name": "Probelauf",
+      "description": "Wertet einen eingefügten Text aus, ohne etwas zu speichern.",
+      "fields": {
+        "text": {
+          "name": "Text",
+          "description": "Text eines Dokuments."
+        },
+        "titel": {
+          "name": "Titel",
+          "description": "Titel bzw. Dateiname."
+        }
+      }
+    },
+    "datei_importieren": {
+      "name": "Datei importieren",
+      "description": "PDF aus einem freigegebenen Ordner (allowlist_external_dirs) übernehmen.",
+      "fields": {
+        "pfad": {
+          "name": "Pfad",
+          "description": "Vollständiger Pfad der PDF-Datei."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Schlüssel der Person (steht in der Karte); leer = automatisch."
+        }
+      }
+    },
+    "person_speichern": {
+      "name": "Person speichern",
+      "description": "Person anlegen, umbenennen, mit einer HA-Person verknüpfen, zusammenführen oder löschen.",
+      "fields": {
+        "person": {
+          "name": "Person",
+          "description": "Schlüssel der Person; leer = neue Person anlegen."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Anzeigename."
+        },
+        "person_entity": {
+          "name": "HA-Person",
+          "description": "Verknüpfte Person in Home Assistant."
+        },
+        "kasse": {
+          "name": "Krankenkasse",
+          "description": "Falls abweichend."
+        },
+        "farbe": {
+          "name": "Farbe",
+          "description": "Farbe in den Diagrammen, z. B. #3b82f6."
+        },
+        "notiz": {
+          "name": "Notiz",
+          "description": "Eigene Notiz."
+        },
+        "zusammenfuehren_in": {
+          "name": "Zusammenführen in",
+          "description": "Schlüssel der Person, in die diese aufgeht (leer = trennen)."
+        },
+        "loeschen": {
+          "name": "Löschen",
+          "description": "Eigene Angaben dieser Person löschen."
+        }
+      }
+    },
+    "medikament_speichern": {
+      "name": "Medikament ergänzen",
+      "description": "Eigene Angaben zu einem Medikament: Anwendung, Gruppe, zugehörige Erkrankung (ICD), Notiz, ausblenden.",
+      "fields": {
+        "medikament": {
+          "name": "Medikament",
+          "description": "Schlüssel des Medikaments (steht in der Karte)."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Anzeigename."
+        },
+        "anwendung": {
+          "name": "Anwendung",
+          "description": "Wofür das Mittel ist."
+        },
+        "gruppe_name": {
+          "name": "Gruppe",
+          "description": "Wirkstoffgruppe."
+        },
+        "icd": {
+          "name": "ICD",
+          "description": "Zugehörige Erkrankungen als ICD-Anfänge, mit Komma getrennt."
+        },
+        "notiz": {
+          "name": "Notiz",
+          "description": "Eigene Notiz."
+        },
+        "ausgeblendet": {
+          "name": "Ausblenden",
+          "description": "In Listen und Hinweisen ausblenden."
+        }
+      }
+    },
+    "erkrankung_speichern": {
+      "name": "Erkrankung ergänzen",
+      "description": "Eigener Name, Notiz oder ausblenden für eine Erkrankung (ICD-Kategorie) einer Person.",
+      "fields": {
+        "person": {
+          "name": "Person",
+          "description": "Schlüssel der Person."
+        },
+        "icd": {
+          "name": "ICD",
+          "description": "ICD-10-Kategorie, z. B. J45."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Eigener Name."
+        },
+        "notiz": {
+          "name": "Notiz",
+          "description": "Eigene Notiz."
+        },
+        "ausgeblendet": {
+          "name": "Ausblenden",
+          "description": "In der Übersicht ausblenden."
+        }
+      }
+    },
+    "kommunikation_speichern": {
+      "name": "Kommunikation eintragen",
+      "description": "Eigenen Eintrag zur Kommunikation mit der Kasse anlegen oder ändern (z. B. Telefonat).",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "Nur zum Ändern eines eigenen Eintrags."
+        },
+        "datum": {
+          "name": "Datum",
+          "description": "Tag des Kontakts."
+        },
+        "richtung": {
+          "name": "Richtung",
+          "description": "Von der Kasse, an die Kasse oder Dokument."
+        },
+        "kanal": {
+          "name": "Kanal",
+          "description": "Telefon, E-Mail, Brief, App …"
+        },
+        "grund": {
+          "name": "Grund",
+          "description": "Worum es ging; leer = aus dem Betreff erkennen."
+        },
+        "betreff": {
+          "name": "Betreff",
+          "description": "Kurzer Betreff."
+        },
+        "notiz": {
+          "name": "Notiz",
+          "description": "Ergebnis, Ansprechpartner, Vorgangsnummer …"
+        },
+        "person": {
+          "name": "Person",
+          "description": "Schlüssel der Person."
+        }
+      }
+    },
+    "kommunikation_loeschen": {
+      "name": "Kommunikation löschen",
+      "description": "Eigenen Eintrag löschen.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "ID des eigenen Eintrags."
+        }
+      }
+    },
+    "krankmeldung_speichern": {
+      "name": "Krankmeldung eintragen",
+      "description": "Krankmeldung (AU) von Hand eintragen oder ändern.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "Nur zum Ändern eines eigenen Eintrags."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Schlüssel der Person."
+        },
+        "von": {
+          "name": "Arbeitsunfähig seit",
+          "description": "Erster Tag."
+        },
+        "bis": {
+          "name": "Voraussichtlich bis",
+          "description": "Letzter Tag (leer = nur ein Tag)."
+        },
+        "festgestellt": {
+          "name": "Festgestellt am",
+          "description": "Tag der Feststellung."
+        },
+        "art": {
+          "name": "Art",
+          "description": "Erst- oder Folgebescheinigung."
+        },
+        "diagnose": {
+          "name": "Diagnose",
+          "description": "ICD-Codes, z. B. J06.9 (optional)."
+        },
+        "arbeitsunfall": {
+          "name": "Arbeitsunfall",
+          "description": "Arbeitsunfall oder Berufskrankheit."
+        },
+        "notiz": {
+          "name": "Notiz",
+          "description": "Eigene Notiz."
+        }
+      }
+    },
+    "krankmeldung_loeschen": {
+      "name": "Krankmeldung löschen",
+      "description": "Eigene Krankmeldung löschen.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "ID der eigenen Krankmeldung."
+        }
+      }
+    },
+    "dokument_entfernen": {
+      "name": "Dokument aus-/einblenden",
+      "description": "Ein Dokument bei der Auswertung nicht (mehr) berücksichtigen.",
+      "fields": {
+        "dokument": {
+          "name": "Dokument",
+          "description": "Schlüssel des Dokuments (steht in der Karte)."
+        },
+        "ausblenden": {
+          "name": "Ausblenden",
+          "description": "Aus = wieder berücksichtigen."
+        }
+      }
+    },
+    "dokument_zuordnen": {
+      "name": "Dokument einer Person zuordnen",
+      "description": "Legt fest, zu welcher Person ein Dokument gehört.",
+      "fields": {
+        "dokument": {
+          "name": "Dokument",
+          "description": "Schlüssel des Dokuments."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Schlüssel der Person; leer = automatisch."
+        }
+      }
+    },
+    "an_paperless_senden": {
+      "name": "An Paperless senden",
+      "description": "Eine hochgeladene Datei zusätzlich in Paperless-ngx ablegen.",
+      "fields": {
+        "dokument": {
+          "name": "Dokument",
+          "description": "Schlüssel der hochgeladenen Datei."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,118 @@
+"""Ablauf in der Attrappe: Ordner lesen, Personen, eigene Einträge, Zusammenführen, Diagnose ohne Inhalte."""
+
+import asyncio
+import json
+
+import beispiele
+import ha_attrappe
+import pytest
+
+ha_attrappe.installieren()
+
+from custom_components.pebs_kk_leistungen import koordinator  # noqa: E402
+
+
+@pytest.fixture
+def kk(tmp_path, la_pdf):
+    ha_attrappe.Store.ABLAGE.clear()
+    hass = ha_attrappe.FalschesHass(str(tmp_path), {"person.max": "Max", "person.erika": "Erika"})
+    k = koordinator.KKLeistungen(hass, ha_attrappe.ConfigEntry({"bundesland": "BW", "nur_admins": True}))
+    ordner = tmp_path / "pebs_kk_leistungen"
+    ordner.mkdir()
+    (ordner / "leistungsauskunft.pdf").write_bytes(la_pdf)
+    (ordner / "au.txt").write_text(beispiele.AU_TEXT, encoding="utf-8")
+    asyncio.run(k.async_laden())
+    erg = asyncio.run(k.async_aktualisieren("Test", holen=False, nur_ordner=True))
+    assert erg["status"] == "ok", erg
+    return k
+
+
+def _person(k):
+    aktiv = [p for p in k.ergebnis["personen"] if not p.get("ziel")]
+    assert len(aktiv) == 1
+    return aktiv[0]
+
+
+def test_ordner_und_personen(kk):
+    p = _person(kk)
+    assert p["name"] == "Max Muster" and p["kvnr_maske"].startswith("X") and "123456" not in p["kvnr_maske"]
+    assert p["person_entity_vorschlag"] == "person.max"
+    a = kk.ergebnis["auswertung"][p["key"]]
+    assert a["kpi"]["leistungen"] == 22
+    assert a["krankmeldungen"]["gesamt"]["bescheinigungen"] == 1  # AU ohne Namen → einzige Person
+    json.dumps(kk.ergebnis)  # alles für die Karte serialisierbar
+    arten = {d["art"] for d in kk.ergebnis["dokumente"]}
+    assert arten == {"leistungsauskunft", "krankmeldung"}
+    assert kk.status["quellen"]["ordner"]["dateien"] == 2
+
+
+def test_hochladen_und_zuordnen(kk):
+    p = _person(kk)["key"]
+    erg = asyncio.run(kk.async_hochladen(beispiele.MEDIKATIONSLISTE.encode(), "medikationsliste.txt", p))
+    assert erg["ok"] and erg["art"] == "Medikationsliste" and erg["zeilen"] >= 2
+    erg = asyncio.run(kk.async_hochladen(b"kein pdf", "x.doc", None))
+    assert not erg["ok"]
+    assert kk.datei_pfad("medikationsliste.txt").endswith("medikationsliste.txt")
+    assert kk.datei_pfad("../../geheim.txt") is None
+
+
+def test_eigene_person_krankmeldung_zusammenfuehren(kk):
+    p = _person(kk)["key"]
+    neu = asyncio.run(kk.async_person({"name": "Erika Muster"}))["person"]
+    assert neu.startswith("m_")
+    asyncio.run(kk.async_krankmeldung({"person": neu, "von": "2026-03-02", "bis": "2026-03-06", "diagnose": "J06.9"}))
+    a = kk.ergebnis["auswertung"]
+    assert a[neu]["krankmeldungen"]["gesamt"]["tage"] == 5
+    assert a[neu]["krankmeldungen"]["liste"][0]["diagnosen"][0]["icd"] == "J06.9"
+    namen = {x["key"]: x for x in kk.ergebnis["personen"]}
+    assert namen[neu]["person_entity_vorschlag"] == "person.erika"
+    # zusammenführen: die Krankmeldung zählt dann bei der ersten Person
+    vorher = a[p]["krankmeldungen"]["gesamt"]["bescheinigungen"]
+    asyncio.run(kk.async_person({"person": neu, "zusammenfuehren_in": p}))
+    a = kk.ergebnis["auswertung"]
+    assert neu not in a
+    assert a[p]["krankmeldungen"]["gesamt"]["bescheinigungen"] == vorher + 1
+    # wieder trennen
+    asyncio.run(kk.async_person({"person": neu, "zusammenfuehren_in": ""}))
+    assert neu in kk.ergebnis["auswertung"]
+
+
+def test_kommunikation_und_medikament(kk):
+    asyncio.run(kk.async_kommunikation({"datum": "2026-11-02", "betreff": "Rückruf wegen Hilfsmittel"}))
+    eigen = [c for c in kk.ergebnis["kommunikation"] if c.get("eigen")]
+    assert eigen and eigen[0]["grund"] == "hilfsmittel" and eigen[0]["kanal"] == "telefon"
+    asyncio.run(kk.async_kommunikation({}, loeschen=eigen[0]["id"]))
+    assert not [c for c in kk.ergebnis["kommunikation"] if c.get("eigen")]
+    p = _person(kk)["key"]
+    m = kk.ergebnis["auswertung"][p]["medikamente"][0]
+    asyncio.run(kk.async_medikament(m["key"], {"anwendung": "Eigene Anwendung", "notiz": "n"}))
+    m2 = next(x for x in kk.ergebnis["auswertung"][p]["medikamente"] if x["key"] == m["key"])
+    assert m2["anwendung"] == "Eigene Anwendung" and m2["anwendung_quelle"] == "eigen" and m2["notiz"] == "n"
+    asyncio.run(kk.async_medikament(m["key"], {"anwendung": "", "notiz": ""}))
+    assert m["key"] not in kk.daten["eingaben"]["medikamente"]
+
+
+def test_dokument_ausblenden(kk):
+    p = _person(kk)["key"]
+    asyncio.run(kk.async_dokument_aus("datei:leistungsauskunft.pdf", True))
+    assert kk.ergebnis["auswertung"].get(p, {}).get("kpi", {}).get("leistungen", 0) == 0
+    asyncio.run(kk.async_dokument_aus("datei:leistungsauskunft.pdf", False))
+    assert kk.ergebnis["auswertung"][p]["kpi"]["leistungen"] == 22
+
+
+def test_diagnose_ohne_inhalte(kk):
+    text = json.dumps(kk.diagnose(), ensure_ascii=False)
+    for verboten in ("Muster", "X123456789", "Beispiel", "RAMIPRIL", "Ramipril", "I10", "leistungsauskunft.pdf"):
+        assert verboten not in text, verboten
+    assert '"art": "leistungsauskunft"' in text
+
+
+def test_gespeichert_und_wieder_geladen(kk, tmp_path):
+    asyncio.run(kk.async_krankmeldung({"von": "2026-01-05", "bis": "2026-01-07"}))
+    k2 = koordinator.KKLeistungen(kk.hass, kk.entry)
+    asyncio.run(k2.async_laden())
+    assert len(k2.daten["krankmeldungen"]) == 1
+    erg = asyncio.run(k2.async_aktualisieren("Neu", holen=False))
+    assert erg["status"] == "ok"
+    p = _person(k2)["key"]
+    assert k2.ergebnis["auswertung"][p]["krankmeldungen"]["gesamt"]["bescheinigungen"] == 2

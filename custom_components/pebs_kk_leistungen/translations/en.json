@@ -1,0 +1,451 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "peBs health insurance benefits",
+        "description": "Insurer and people. Everything can be changed later under “Configure”.",
+        "data": {
+          "kasse": "Health insurer",
+          "kasse_muster": "Insurer keyword",
+          "mail_domains": "Insurer mail domains",
+          "personen": "People in the household",
+          "bundesland": "Federal state",
+          "nur_admins": "Only administrators see the data"
+        },
+        "data_description": {
+          "kasse": "Display name, e.g. DAK-Gesundheit.",
+          "kasse_muster": "Words that identify letters from the insurer (comma separated).",
+          "mail_domains": "Sender/recipient domains for the communication log (comma separated).",
+          "personen": "First names are searched in documents and mails; people are also separated by insurance number.",
+          "bundesland": "Public holidays – used to count working days of sick notes.",
+          "nur_admins": "Recommended: health data only for administrators in the card and services. Sensors and calendar then show dates and numbers only."
+        }
+      },
+      "quellen": {
+        "title": "Sources",
+        "description": "Where are the documents? Only existing integrations are used.",
+        "data": {
+          "paperless_eintrag": "Paperless-ngx",
+          "paperless_suche": "Paperless search",
+          "webdav_eintrag": "Synology Drive (WebDAV)",
+          "drive_ordner": "Synology Drive folders",
+          "imap_eintrag": "Mailbox (IMAP)",
+          "intervall_stunden": "Scan sources every"
+        },
+        "data_description": {
+          "paperless_eintrag": "Uses the Paperless-ngx integration (the token is not copied).",
+          "paperless_suche": "Full text search; sick notes and letters from the insurer are searched as well.",
+          "webdav_eintrag": "Uses the WebDAV integration (e.g. Synology Drive).",
+          "drive_ordner": "One folder per line or comma separated. Empty = find matching folders automatically.",
+          "imap_eintrag": "Uses the IMAP integration – read only.",
+          "intervall_stunden": "Hours between two runs."
+        }
+      },
+      "recherche": {
+        "title": "Research",
+        "description": "The built-in list classifies most medicines. Optionally an AI task helps with unknown ones.",
+        "data": {
+          "ki_aufgabe": "AI task for unknown medicines",
+          "ki_max": "Maximum per run"
+        },
+        "data_description": {
+          "ki_aufgabe": "Optional. Only the brand name of the medicine is sent to the selected service.",
+          "ki_max": "Requests per run (0 = none)."
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Already set up – add more people in the card."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "peBs health insurance benefits",
+        "description": "What would you like to change?",
+        "menu_options": {
+          "kasse": "Insurer, people and privacy",
+          "quellen": "Sources (Paperless, Synology Drive, mail)",
+          "recherche": "Research (AI task)"
+        }
+      },
+      "kasse": {
+        "title": "Insurer and people",
+        "data": {
+          "kasse": "Health insurer",
+          "kasse_muster": "Insurer keyword",
+          "mail_domains": "Insurer mail domains",
+          "personen": "People in the household",
+          "bundesland": "Federal state",
+          "nur_admins": "Only administrators see the data"
+        },
+        "data_description": {
+          "kasse": "Display name, e.g. DAK-Gesundheit.",
+          "kasse_muster": "Words that identify letters from the insurer (comma separated).",
+          "mail_domains": "Sender/recipient domains for the communication log (comma separated).",
+          "personen": "First names are searched in documents and mails; people are also separated by insurance number.",
+          "bundesland": "Public holidays – used to count working days of sick notes.",
+          "nur_admins": "Recommended: health data only for administrators in the card and services. Sensors and calendar then show dates and numbers only."
+        }
+      },
+      "quellen": {
+        "title": "Sources",
+        "data": {
+          "paperless_eintrag": "Paperless-ngx",
+          "paperless_suche": "Paperless search",
+          "webdav_eintrag": "Synology Drive (WebDAV)",
+          "drive_ordner": "Synology Drive folders",
+          "imap_eintrag": "Mailbox (IMAP)",
+          "intervall_stunden": "Scan sources every"
+        },
+        "data_description": {
+          "paperless_eintrag": "Uses the Paperless-ngx integration (the token is not copied).",
+          "paperless_suche": "Full text search; sick notes and letters from the insurer are searched as well.",
+          "webdav_eintrag": "Uses the WebDAV integration (e.g. Synology Drive).",
+          "drive_ordner": "One folder per line or comma separated. Empty = find matching folders automatically.",
+          "imap_eintrag": "Uses the IMAP integration – read only.",
+          "intervall_stunden": "Hours between two runs."
+        }
+      },
+      "recherche": {
+        "title": "Research",
+        "data": {
+          "ki_aufgabe": "AI task for unknown medicines",
+          "ki_max": "Maximum per run"
+        },
+        "data_description": {
+          "ki_aufgabe": "Optional. Only the brand name of the medicine is sent to the selected service.",
+          "ki_max": "Requests per run (0 = none)."
+        }
+      }
+    }
+  },
+  "selector": {
+    "richtung": {
+      "options": {
+        "eingang": "from the insurer",
+        "ausgang": "to the insurer",
+        "dokument": "document"
+      }
+    },
+    "kanal": {
+      "options": {
+        "telefon": "Phone",
+        "email": "E-mail",
+        "brief": "Letter/document",
+        "app": "App/online mailbox",
+        "persoenlich": "In person",
+        "sonstiges": "Other"
+      }
+    },
+    "au_art": {
+      "options": {
+        "erst": "First certificate",
+        "folge": "Follow-up certificate"
+      }
+    },
+    "grund": {
+      "options": {
+        "newsletter": "Newsletter & ads",
+        "postfach": "Online mailbox message",
+        "epa": "ePA, app & security",
+        "leistungsauskunft": "Statement of services",
+        "au": "Sick note & sick pay",
+        "hilfsmittel": "Medical aids",
+        "medikation": "Prescriptions & medication",
+        "bescheinigung": "Certificate",
+        "karte": "Health card",
+        "beitrag": "Contribution & membership",
+        "stammdaten": "Address & personal data",
+        "erstattung": "Refund & co-payment",
+        "antrag": "Application & decision",
+        "bonus": "Bonus programme & prevention",
+        "beratung": "Advice & appointment",
+        "umfrage": "Survey",
+        "sonstiges": "Other"
+      }
+    }
+  },
+  "services": {
+    "aktualisieren": {
+      "name": "Update now",
+      "description": "Scans folder, Paperless, Synology Drive and mails again."
+    },
+    "neu_einlesen": {
+      "name": "Re-read everything",
+      "description": "Reads all documents and mails again."
+    },
+    "daten": {
+      "name": "Get data",
+      "description": "Returns the complete evaluation."
+    },
+    "diagnose": {
+      "name": "Diagnostics",
+      "description": "Counts per document – no names, diagnoses or medicines."
+    },
+    "probelauf": {
+      "name": "Dry run",
+      "description": "Evaluates pasted text without saving.",
+      "fields": {
+        "text": {
+          "name": "Text",
+          "description": "Document text."
+        },
+        "titel": {
+          "name": "Title",
+          "description": "Title or file name."
+        }
+      }
+    },
+    "datei_importieren": {
+      "name": "Import file",
+      "description": "Import a PDF from an allowed folder.",
+      "fields": {
+        "pfad": {
+          "name": "Path",
+          "description": "Full path of the PDF."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Person key; empty = automatic."
+        }
+      }
+    },
+    "person_speichern": {
+      "name": "Save person",
+      "description": "Create, rename, link, merge or delete a person.",
+      "fields": {
+        "person": {
+          "name": "Person",
+          "description": "Person"
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name"
+        },
+        "person_entity": {
+          "name": "HA person",
+          "description": "HA person"
+        },
+        "kasse": {
+          "name": "Insurer",
+          "description": "Insurer"
+        },
+        "farbe": {
+          "name": "Colour",
+          "description": "Colour"
+        },
+        "notiz": {
+          "name": "Note",
+          "description": "Note"
+        },
+        "zusammenfuehren_in": {
+          "name": "Merge into",
+          "description": "Merge into"
+        },
+        "loeschen": {
+          "name": "Delete",
+          "description": "Delete"
+        }
+      }
+    },
+    "medikament_speichern": {
+      "name": "Edit medicine",
+      "description": "Own details for a medicine.",
+      "fields": {
+        "medikament": {
+          "name": "Medicine",
+          "description": "Medicine"
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name"
+        },
+        "anwendung": {
+          "name": "Use",
+          "description": "Use"
+        },
+        "gruppe_name": {
+          "name": "Group",
+          "description": "Group"
+        },
+        "icd": {
+          "name": "ICD",
+          "description": "ICD"
+        },
+        "notiz": {
+          "name": "Note",
+          "description": "Note"
+        },
+        "ausgeblendet": {
+          "name": "Hide",
+          "description": "Hide"
+        }
+      }
+    },
+    "erkrankung_speichern": {
+      "name": "Edit condition",
+      "description": "Own name, note or hide for a condition.",
+      "fields": {
+        "person": {
+          "name": "Person",
+          "description": "Person"
+        },
+        "icd": {
+          "name": "ICD",
+          "description": "ICD"
+        },
+        "name": {
+          "name": "Name",
+          "description": "Name"
+        },
+        "notiz": {
+          "name": "Note",
+          "description": "Note"
+        },
+        "ausgeblendet": {
+          "name": "Hide",
+          "description": "Hide"
+        }
+      }
+    },
+    "kommunikation_speichern": {
+      "name": "Add communication",
+      "description": "Own entry about contact with the insurer.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "ID"
+        },
+        "datum": {
+          "name": "Date",
+          "description": "Date"
+        },
+        "richtung": {
+          "name": "Direction",
+          "description": "Direction"
+        },
+        "kanal": {
+          "name": "Channel",
+          "description": "Channel"
+        },
+        "grund": {
+          "name": "Reason",
+          "description": "Reason"
+        },
+        "betreff": {
+          "name": "Subject",
+          "description": "Subject"
+        },
+        "notiz": {
+          "name": "Note",
+          "description": "Note"
+        },
+        "person": {
+          "name": "Person",
+          "description": "Person"
+        }
+      }
+    },
+    "kommunikation_loeschen": {
+      "name": "Delete communication",
+      "description": "Delete own entry.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "Entry ID."
+        }
+      }
+    },
+    "krankmeldung_speichern": {
+      "name": "Add sick note",
+      "description": "Enter or change a sick note manually.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "ID"
+        },
+        "person": {
+          "name": "Person",
+          "description": "Person"
+        },
+        "von": {
+          "name": "From",
+          "description": "From"
+        },
+        "bis": {
+          "name": "Until",
+          "description": "Until"
+        },
+        "festgestellt": {
+          "name": "Issued",
+          "description": "Issued"
+        },
+        "art": {
+          "name": "Type",
+          "description": "Type"
+        },
+        "diagnose": {
+          "name": "Diagnosis",
+          "description": "Diagnosis"
+        },
+        "arbeitsunfall": {
+          "name": "Work accident",
+          "description": "Work accident"
+        },
+        "notiz": {
+          "name": "Note",
+          "description": "Note"
+        }
+      }
+    },
+    "krankmeldung_loeschen": {
+      "name": "Delete sick note",
+      "description": "Delete own sick note.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "Sick note ID."
+        }
+      }
+    },
+    "dokument_entfernen": {
+      "name": "Hide/show document",
+      "description": "Exclude a document from the evaluation.",
+      "fields": {
+        "dokument": {
+          "name": "Document",
+          "description": "Document key."
+        },
+        "ausblenden": {
+          "name": "Hide",
+          "description": "Off = include again."
+        }
+      }
+    },
+    "dokument_zuordnen": {
+      "name": "Assign document",
+      "description": "Assign a document to a person.",
+      "fields": {
+        "dokument": {
+          "name": "Document",
+          "description": "Document key."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Person key; empty = automatic."
+        }
+      }
+    },
+    "an_paperless_senden": {
+      "name": "Send to Paperless",
+      "description": "Store an uploaded file in Paperless-ngx.",
+      "fields": {
+        "dokument": {
+          "name": "Document",
+          "description": "Key of the uploaded file."
+        }
+      }
+    }
+  }
+}

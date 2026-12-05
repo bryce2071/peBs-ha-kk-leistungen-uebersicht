@@ -1,0 +1,255 @@
+aktualisieren:
+
+neu_einlesen:
+
+daten:
+
+diagnose:
+
+probelauf:
+  fields:
+    text:
+      required: true
+      selector:
+        text:
+          multiline: true
+    titel:
+      selector:
+        text:
+
+datei_importieren:
+  fields:
+    pfad:
+      required: true
+      example: /media/leistungsauskunft.pdf
+      selector:
+        text:
+    person:
+      selector:
+        text:
+
+person_speichern:
+  fields:
+    person:
+      example: m_1a2b3c4d
+      selector:
+        text:
+    name:
+      selector:
+        text:
+    person_entity:
+      selector:
+        entity:
+          domain: person
+    kasse:
+      selector:
+        text:
+    farbe:
+      example: "#3b82f6"
+      selector:
+        text:
+    notiz:
+      selector:
+        text:
+          multiline: true
+    zusammenfuehren_in:
+      selector:
+        text:
+    loeschen:
+      selector:
+        boolean:
+
+medikament_speichern:
+  fields:
+    medikament:
+      required: true
+      example: "w:metformin"
+      selector:
+        text:
+    name:
+      selector:
+        text:
+    anwendung:
+      selector:
+        text:
+    gruppe_name:
+      selector:
+        text:
+    icd:
+      example: "E11, E10"
+      selector:
+        text:
+    notiz:
+      selector:
+        text:
+          multiline: true
+    ausgeblendet:
+      selector:
+        boolean:
+
+erkrankung_speichern:
+  fields:
+    person:
+      required: true
+      selector:
+        text:
+    icd:
+      required: true
+      example: J45
+      selector:
+        text:
+    name:
+      selector:
+        text:
+    notiz:
+      selector:
+        text:
+          multiline: true
+    ausgeblendet:
+      selector:
+        boolean:
+
+kommunikation_speichern:
+  fields:
+    id:
+      selector:
+        text:
+    datum:
+      required: true
+      selector:
+        date:
+    richtung:
+      default: ausgang
+      selector:
+        select:
+          translation_key: richtung
+          options:
+            - eingang
+            - ausgang
+            - dokument
+    kanal:
+      default: telefon
+      selector:
+        select:
+          translation_key: kanal
+          options:
+            - telefon
+            - email
+            - brief
+            - app
+            - persoenlich
+            - sonstiges
+    grund:
+      selector:
+        select:
+          translation_key: grund
+          options:
+            - leistungsauskunft
+            - au
+            - hilfsmittel
+            - medikation
+            - bescheinigung
+            - karte
+            - beitrag
+            - stammdaten
+            - erstattung
+            - antrag
+            - bonus
+            - beratung
+            - epa
+            - postfach
+            - umfrage
+            - newsletter
+            - sonstiges
+    betreff:
+      selector:
+        text:
+    notiz:
+      selector:
+        text:
+          multiline: true
+    person:
+      selector:
+        text:
+
+kommunikation_loeschen:
+  fields:
+    id:
+      required: true
+      selector:
+        text:
+
+krankmeldung_speichern:
+  fields:
+    id:
+      selector:
+        text:
+    person:
+      selector:
+        text:
+    von:
+      required: true
+      selector:
+        date:
+    bis:
+      selector:
+        date:
+    festgestellt:
+      selector:
+        date:
+    art:
+      default: erst
+      selector:
+        select:
+          translation_key: au_art
+          options:
+            - erst
+            - folge
+    diagnose:
+      example: J06.9
+      selector:
+        text:
+    arbeitsunfall:
+      selector:
+        boolean:
+    notiz:
+      selector:
+        text:
+
+krankmeldung_loeschen:
+  fields:
+    id:
+      required: true
+      selector:
+        text:
+
+dokument_entfernen:
+  fields:
+    dokument:
+      required: true
+      example: "paperless:123"
+      selector:
+        text:
+    ausblenden:
+      default: true
+      selector:
+        boolean:
+
+dokument_zuordnen:
+  fields:
+    dokument:
+      required: true
+      example: "datei:leistungsauskunft.pdf"
+      selector:
+        text:
+    person:
+      selector:
+        text:
+
+an_paperless_senden:
+  fields:
+    dokument:
+      required: true
+      example: "datei:leistungsauskunft.pdf"
+      selector:
+        text:

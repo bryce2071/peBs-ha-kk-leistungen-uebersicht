@@ -1,0 +1,753 @@
+"""Ablauf in Home Assistant: Dokumente holen und lesen, Personen zuordnen, auswerten, speichern, Entitäten melden."""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import datetime as dt
+import logging
+import os
+import re
+import uuid
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from . import auswertung, erkennen, kalender, kommunikation, leistungsauskunft, medikationsliste, quellen, wissen
+from .const import (
+    CONF_DRIVE_ORDNER,
+    CONF_IMAP,
+    CONF_INTERVALL,
+    CONF_KASSE,
+    CONF_KASSE_MUSTER,
+    CONF_KI,
+    CONF_KI_MAX,
+    CONF_LAND,
+    CONF_MAIL_DOMAINS,
+    CONF_NUR_ADMINS,
+    CONF_PAPERLESS,
+    CONF_PAPERLESS_SUCHE,
+    CONF_PERSONEN,
+    CONF_WEBDAV,
+    DOMAIN,
+    HOCHLADEN_URL,
+    LESER_VERSION,
+    NAME,
+    ORDNER,
+    REPO,
+    SIGNAL_NEU,
+    SPEICHER_VERSION,
+    STANDARD,
+    START_VERZOEGERUNG_S,
+    VERSION,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+LEER: dict[str, Any] = {
+    "dokumente": {},  # Quelle:ID → gelesenes Dokument (Fakten, keine Dokumenttexte)
+    "kommunikation": {},  # Mails von/an die Kasse
+    "kommunikation_eigen": {},  # eigene Einträge (z. B. Telefonat)
+    "krankmeldungen": {},  # eigene Einträge
+    "personen": {},  # eigene Angaben je Person (Name, HA-Person, zusammengeführt in …)
+    "eingaben": {"medikamente": {}, "erkrankungen": {}, "dokument_person": {}, "dokumente_aus": []},
+    "mail_uids": {"kommunikation": [], "dokumente": []},
+    "drive_gefunden": {},
+    "ki": {},
+}
+_UNWICHTIG = ("irrelevant",)
+
+
+def _leer() -> dict[str, Any]:
+    return copy.deepcopy(LEER)
+
+
+class KKLeistungen:
+    """Hält Daten und Ergebnis der Integration und führt die Läufe aus."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        self.hass = hass
+        self.entry = entry
+        self.opt: dict[str, Any] = {**STANDARD, **(entry.data or {}), **(entry.options or {})}
+        self.speicher: Store[dict[str, Any]] = Store(hass, SPEICHER_VERSION, f"{DOMAIN}.{entry.entry_id}")
+        self.daten: dict[str, Any] = _leer()
+        self.ergebnis: dict[str, Any] = {}
+        self.status: dict[str, Any] = {"zustand": "startet", "letzter_lauf": None, "letzter_abruf": None,
+                                       "meldungen": [], "quellen": {}}
+        self.ordner = hass.config.path(ORDNER)
+        self._sperre = asyncio.Lock()
+        self._abmelden: list[Any] = []
+
+    # ------------------------------------------------------------------ Grundlagen
+
+    def geraet_info(self) -> DeviceInfo:
+        return DeviceInfo(identifiers={(DOMAIN, self.entry.entry_id)}, name=NAME, manufacturer="peBs",
+                          model="Leistungen, Erkrankungen, Medikamente, Krankmeldungen", sw_version=VERSION,
+                          entry_type=DeviceEntryType.SERVICE, configuration_url=REPO)
+
+    def heute(self) -> str:
+        return dt_util.now().date().isoformat()
+
+    @property
+    def land(self) -> str:
+        land = str(self.opt.get(CONF_LAND) or "BW")
+        return land if land in kalender.LAENDER else "BW"
+
+    @property
+    def kassen_muster(self) -> list[str]:
+        return [m.strip() for m in re.split(r"[,;]", str(self.opt.get(CONF_KASSE_MUSTER) or "")) if m.strip()]
+
+    @property
+    def mail_domains(self) -> list[str]:
+        return kommunikation.domains(str(self.opt.get(CONF_MAIL_DOMAINS) or ""))
+
+    async def async_laden(self) -> None:
+        gespeichert = await self.speicher.async_load() or {}
+        daten = _leer()
+        for k, v in gespeichert.items():
+            if k in daten and isinstance(v, type(daten[k])):
+                daten[k] = v
+        for k, v in _leer()["eingaben"].items():
+            daten["eingaben"].setdefault(k, v)
+        for k, v in _leer()["mail_uids"].items():
+            daten["mail_uids"].setdefault(k, v)
+        self.daten = daten
+
+    async def async_speichern(self) -> None:
+        await self.speicher.async_save(self.daten)
+
+    async def async_start(self) -> None:
+        await self.hass.async_add_executor_job(quellen.ordner_liste, self.ordner)
+        await self.async_aktualisieren("Start", holen=False)
+        verzoegerung = START_VERZOEGERUNG_S if self.daten["dokumente"] else 15  # erster Start: gleich suchen
+        self._abmelden.append(async_call_later(self.hass, verzoegerung, self._zeitplan))
+        stunden = max(1, int(self.opt.get(CONF_INTERVALL) or 24))
+        self._abmelden.append(async_track_time_interval(self.hass, self._zeitplan, dt.timedelta(hours=stunden)))
+
+    async def async_stop(self) -> None:
+        for ab in self._abmelden:
+            ab()
+        self._abmelden.clear()
+        await self.async_speichern()
+
+    async def _zeitplan(self, _jetzt: Any = None) -> None:
+        await self.async_aktualisieren("Zeitplan", holen=True)
+
+    # ------------------------------------------------------------------ Lauf
+
+    async def async_aktualisieren(self, grund: str, holen: bool = True, nur_ordner: bool = False
+                                  ) -> dict[str, Any]:
+        async with self._sperre:
+            meldungen: list[str] = []
+            if holen or nur_ordner:
+                self.status["zustand"] = "holt"
+                async_dispatcher_send(self.hass, SIGNAL_NEU)
+                await self._ordner(meldungen)
+                if holen:
+                    for schritt in (self._paperless, self._drive, self._mails):
+                        try:
+                            await schritt(meldungen)
+                        except Exception as err:  # noqa: BLE001 – eine Quelle soll die anderen nicht stoppen
+                            _LOGGER.exception("Quelle fehlgeschlagen")
+                            meldungen.append(f"{schritt.__name__.strip('_')}: {err}")
+                    self.status["letzter_abruf"] = dt_util.now().isoformat(timespec="seconds")
+            else:
+                meldungen = list(self.status.get("meldungen") or [])
+            try:
+                await self._berechnen()
+                if await self._ki_recherche(meldungen):
+                    await self._berechnen()
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.exception("Auswertung fehlgeschlagen")
+                meldungen.append(f"Auswertung fehlgeschlagen: {err}")
+                self.status.update({"zustand": "fehler", "meldungen": meldungen})
+                async_dispatcher_send(self.hass, SIGNAL_NEU)
+                return {"status": "fehler", "meldungen": meldungen}
+            self.status.update({"zustand": "ok", "letzter_lauf": dt_util.now().isoformat(timespec="seconds"),
+                                "grund": grund, "meldungen": meldungen})
+            self.ergebnis["status"] = dict(self.status)
+            await self.async_speichern()
+            async_dispatcher_send(self.hass, SIGNAL_NEU)
+            alle = (self.ergebnis.get("auswertung") or {}).get(auswertung.ALLE, {}).get("kpi", {})
+            return {"status": "ok", "meldungen": meldungen, "dokumente": len(self.daten["dokumente"]),
+                    "leistungen": alle.get("leistungen", 0), "personen": len(self.ergebnis.get("personen") or [])}
+
+    # ------------------------------------------------------------------ Dokumente lesen und merken
+
+    def _vornamen(self) -> dict[str, str]:
+        aus = {}
+        for p in self._personen().values():
+            vorname = (p.get("name") or "").split(" ")[0]
+            if len(vorname) >= 3:
+                aus[vorname] = p["key"]
+        return aus
+
+    async def _dokument(self, schluessel: str, meta: dict[str, Any], pdf: bytes | None, text: str | None,
+                        immer: bool = False) -> dict[str, Any]:
+        ergebnis = await self.hass.async_add_executor_job(erkennen.lesen, pdf, text, meta, self.heute())
+        art = ergebnis["art"]
+        kasse_im_text = any(re.search(r"\b" + re.escape(m) + r"\b", ergebnis.get("text_kopf") or "", re.I)
+                            for m in self.kassen_muster)
+        relevant = immer or art not in ("sonstiges", "leer") or meta.get("kasse") or kasse_im_text
+        if not relevant:
+            rec = {"key": schluessel, "stand": meta.get("stand"), "leser": LESER_VERSION, "art": "irrelevant",
+                   "quelle": meta.get("quelle"), "titel": meta.get("titel")}
+            self.daten["dokumente"][schluessel] = rec
+            return rec
+        kopf = {k: v for k, v in (ergebnis.get("kopf") or {}).items() if k not in ("kvnr",)}
+        datum = meta.get("datum") or ""
+        if datum and datum < "1990-01-01":  # Paperless nimmt manchmal das Geburtsdatum als Dokumentdatum
+            datum = meta.get("hinzugefuegt") or ""
+        komm = None
+        # Kommunikation: Schreiben der Kasse, Leistungsauskunft, Patientenquittung – Krankmeldungen und die
+        # Medikationsliste nur, wenn sie in Paperless der Kasse zugeordnet sind (sonst kommen sie vom Arzt bzw. der ePA)
+        if meta.get("kasse") or (kasse_im_text and art not in ("krankmeldung", "medikationsliste")) or \
+                art in ("leistungsauskunft", "patientenquittung"):
+            komm = kommunikation.aus_dokument({**meta, "datum": datum, "datenstand": kopf.get("datenstand")},
+                                              ergebnis.get("text_kopf") or "", self.kassen_muster, self._vornamen(),
+                                              art)
+        rec = {"key": schluessel, "quelle": meta.get("quelle"), "titel": meta.get("titel"), "datum": datum,
+               "stand": meta.get("stand"), "leser": LESER_VERSION, "art": art, "kopf": kopf,
+               "zeilen": ergebnis["zeilen"], "krankmeldungen": ergebnis["krankmeldungen"],
+               "statistik": erkennen.statistik_ohne_inhalt(ergebnis), "hinweise": ergebnis["hinweise"],
+               "url": meta.get("url"), "kommunikation": komm,
+               "meta": {k: meta.get(k) for k in ("korrespondent", "typ", "tags", "kasse", "datei", "pfad")},
+               "gelesen": dt_util.now().isoformat(timespec="seconds")}
+        self.daten["dokumente"][schluessel] = rec
+        return rec
+
+    def _aktuell(self, schluessel: str, stand: Any) -> bool:
+        alt = self.daten["dokumente"].get(schluessel)
+        return bool(alt and alt.get("stand") == stand and alt.get("leser") == LESER_VERSION)
+
+    def _aufraeumen(self, praefix: str, gesehen: set[str]) -> None:
+        for k in [k for k in self.daten["dokumente"] if k.startswith(praefix) and k not in gesehen]:
+            self.daten["dokumente"].pop(k)
+
+    async def _ordner(self, meldungen: list[str]) -> None:
+        dateien = await self.hass.async_add_executor_job(quellen.ordner_liste, self.ordner)
+        gesehen, neu = set(), 0
+        for d in dateien:
+            k = f"datei:{d['name']}"
+            gesehen.add(k)
+            if self._aktuell(k, d["stand"]):
+                continue
+            inhalt = await self.hass.async_add_executor_job(quellen.datei_lesen, d["pfad"])
+            text = inhalt.decode("utf-8", errors="replace") if d["name"].lower().endswith(".txt") else None
+            pdf = None if text is not None else inhalt
+            meta = {"id": d["name"], "titel": d["name"], "quelle": "datei", "stand": d["stand"],
+                    "datum": dt_util.now().date().isoformat(), "pfad": d["pfad"]}
+            await self._dokument(k, meta, pdf, text, immer=True)
+            neu += 1
+        self._aufraeumen("datei:", gesehen)
+        self.status["quellen"]["ordner"] = {"zustand": "ok", "dateien": len(dateien), "neu_gelesen": neu,
+                                            "pfad": self.ordner}
+
+    async def _paperless(self, meldungen: list[str]) -> None:
+        zugang = quellen.paperless_zugang(self.hass, self.opt.get(CONF_PAPERLESS))
+        if not zugang:
+            self.status["quellen"]["paperless"] = {"zustand": "nicht eingerichtet"}
+            return
+        try:
+            liste = await quellen.paperless_kandidaten(self.hass, zugang, self.opt.get(CONF_PAPERLESS_SUCHE) or "",
+                                                       self.kassen_muster)
+        except (quellen.QuellenFehler, TimeoutError, OSError) as err:
+            meldungen.append(f"Paperless: {err}")
+            self.status["quellen"]["paperless"] = {"zustand": "fehler", "text": str(err)}
+            return
+        gesehen, neu = set(), 0
+        for meta in liste:
+            k = f"paperless:{meta['id']}"
+            gesehen.add(k)
+            meta = {**meta, "quelle": "paperless", "stand": meta["geaendert"]}
+            if self._aktuell(k, meta["stand"]):
+                self.daten["dokumente"][k]["url"] = meta["url"]
+                continue
+            try:
+                text = await quellen.paperless_inhalt(self.hass, zugang, meta["id"])
+                pdf = None
+                if (leistungsauskunft.ist_leistungsauskunft(text) or medikationsliste.ist_medikationsliste(text)) \
+                        and "pdf" in (meta.get("mime") or "pdf"):
+                    pdf = await quellen.paperless_pdf(self.hass, zugang, meta["id"], original=True)
+            except (quellen.QuellenFehler, TimeoutError, OSError) as err:
+                meldungen.append(f"Paperless-Dokument {meta['id']}: {err}")
+                continue
+            await self._dokument(k, meta, pdf, text, immer="krankmeldung" in meta.get("gruende", []))
+            neu += 1
+        self._aufraeumen("paperless:", gesehen)
+        self.status["quellen"]["paperless"] = {
+            "zustand": "ok", "treffer": len(liste), "neu_gelesen": neu, "name": zugang.get("titel"),
+            "relevant": sum(1 for k, d in self.daten["dokumente"].items() if k.startswith("paperless:")
+                            and d.get("art") not in _UNWICHTIG)}
+
+    async def _drive(self, meldungen: list[str]) -> None:
+        zugang = quellen.webdav_zugang(self.hass, self.opt.get(CONF_WEBDAV))
+        if not zugang:
+            self.status["quellen"]["drive"] = {"zustand": "nicht eingerichtet"}
+            return
+        ordner = [o.strip() for o in re.split(r"[,;\n]", str(self.opt.get(CONF_DRIVE_ORDNER) or "")) if o.strip()]
+        automatisch = not ordner
+        if automatisch:
+            gemerkt = self.daten.get("drive_gefunden") or {}
+            if gemerkt.get("zeit") and gemerkt["zeit"] > (dt_util.now() - dt.timedelta(days=7)).isoformat():
+                ordner = list(gemerkt.get("ordner") or [])
+            else:
+                try:
+                    ordner = await quellen.webdav_ordner_finden(self.hass, zugang)
+                except Exception as err:  # noqa: BLE001 – Suche ist ein Komfort
+                    meldungen.append(f"Synology Drive: Ordnersuche fehlgeschlagen ({err})")
+                    ordner = []
+                self.daten["drive_gefunden"] = {"zeit": dt_util.now().isoformat(timespec="seconds"), "ordner": ordner}
+            if not ordner:
+                self.status["quellen"]["drive"] = {"zustand": "keine passenden Ordner gefunden",
+                                                   "name": zugang.get("titel")}
+                return
+        try:
+            dateien = await quellen.webdav_liste(self.hass, zugang, ordner)
+        except (quellen.QuellenFehler, TimeoutError, OSError) as err:
+            meldungen.append(f"Synology Drive: {err}")
+            self.status["quellen"]["drive"] = {"zustand": "fehler", "text": str(err)}
+            return
+        gesehen, neu = set(), 0
+        for d in dateien:
+            k = f"drive:{d['pfad']}"
+            gesehen.add(k)
+            stand = d.get("etag") or d.get("geaendert")
+            if self._aktuell(k, stand):
+                continue
+            try:
+                pdf = await quellen.webdav_laden(self.hass, zugang, d["pfad"])
+            except (quellen.QuellenFehler, TimeoutError, OSError) as err:
+                meldungen.append(f"Synology Drive {d['pfad']}: {err}")
+                continue
+            datum = _datum_aus_http(d.get("geaendert"))
+            meta = {"id": d["pfad"], "titel": d["pfad"].rsplit("/", 1)[-1], "quelle": "drive", "stand": stand,
+                    "datum": datum, "pfad": d["pfad"]}
+            await self._dokument(k, meta, pdf, None)
+            neu += 1
+        self._aufraeumen("drive:", gesehen)
+        self.status["quellen"]["drive"] = {"zustand": "ok", "dateien": len(dateien), "neu_gelesen": neu,
+                                           "name": zugang.get("titel"), "ordner": ordner, "automatisch": automatisch}
+
+    async def _mails(self, meldungen: list[str]) -> None:
+        zugang = quellen.imap_zugang(self.hass, self.opt.get(CONF_IMAP))
+        if not zugang:
+            self.status["quellen"]["mail"] = {"zustand": "nicht eingerichtet"}
+            return
+        domains = self.mail_domains
+        st: dict[str, Any] = {"zustand": "ok", "name": zugang.get("titel")}
+        for art in ("kommunikation", "dokumente"):
+            if art == "kommunikation" and not domains:
+                continue
+            try:
+                erg = await self.hass.async_add_executor_job(quellen.mails_holen, zugang, domains,
+                                                             self.daten["mail_uids"][art], art)
+            except Exception as err:  # noqa: BLE001 – IMAP wirft viele Fehlerarten
+                meldungen.append(f"Mails ({art}): {err}")
+                st = {"zustand": "fehler", "text": str(err), "name": zugang.get("titel")}
+                break
+            for uid, m in erg["neu"].items():
+                if art == "kommunikation":
+                    eintrag = kommunikation.aus_mail(m, domains, self._vornamen())
+                    self.daten["kommunikation"][eintrag["id"]] = eintrag
+                else:
+                    for name, inhalt in m.get("pdfs") or []:
+                        meta = {"id": f"{uid}:{name}", "titel": name, "quelle": "mail", "stand": uid,
+                                "datum": (m.get("datum") or "")[:10], "url": m.get("link")}
+                        await self._dokument(f"mail:{uid}:{name}", meta, inhalt, None)
+            bekannt = set(self.daten["mail_uids"][art]) | set(erg["neu"])
+            self.daten["mail_uids"][art] = sorted(bekannt, key=lambda u: int(u) if str(u).isdigit() else 0)[-4000:]
+            st[art] = {"treffer": len(erg["uids"]), "neu": len(erg["neu"])}
+        self.status["quellen"]["mail"] = st
+
+    # ------------------------------------------------------------------ Personen
+
+    def _aufloesen(self, p: str) -> str:
+        gesehen = set()
+        while p and p not in gesehen:
+            gesehen.add(p)
+            ziel = (self.daten["personen"].get(p) or {}).get("ziel")
+            if not ziel:
+                break
+            p = ziel
+        return p
+
+    def _personen(self) -> dict[str, dict[str, Any]]:
+        """Erkannte (aus Dokumenten) und selbst angelegte Personen; zusammengeführte zeigen auf ihr Ziel."""
+        aus: dict[str, dict[str, Any]] = {}
+        for d in self.daten["dokumente"].values():
+            kopf = d.get("kopf") or {}
+            p = kopf.get("person")
+            if not p:
+                continue
+            e = aus.setdefault(p, {"key": p, "name": "", "kvnr_maske": "", "dokumente": 0, "erkannt": True})
+            e["dokumente"] += 1
+            if kopf.get("name") and (not e["name"] or d.get("art") == "leistungsauskunft"):
+                e["name"] = kopf["name"]
+            if kopf.get("kvnr_maske"):
+                e["kvnr_maske"] = kopf["kvnr_maske"]
+        for p, eigen in self.daten["personen"].items():
+            e = aus.setdefault(p, {"key": p, "name": "", "kvnr_maske": "", "dokumente": 0, "erkannt": False})
+            for f in ("name", "person_entity", "kasse", "notiz", "farbe"):
+                if eigen.get(f):
+                    e[f] = eigen[f]
+            if eigen.get("ziel"):
+                e["ziel"] = eigen["ziel"]
+            e["manuell"] = bool(eigen.get("manuell"))
+        nr = 1
+        for e in aus.values():
+            if not e["name"]:
+                e["name"] = f"Person {nr}"
+                nr += 1
+            if not e.get("person_entity"):
+                e["person_entity_vorschlag"] = self._ha_person(e["name"])
+        return aus
+
+    def _ha_person(self, name: str) -> str | None:
+        vorname = (name or "").split(" ")[0].lower()
+        if len(vorname) < 3:
+            return None
+        kandidaten = list(self.opt.get(CONF_PERSONEN) or []) or self.hass.states.async_entity_ids("person")
+        for pid in kandidaten:
+            z = self.hass.states.get(pid)
+            anzeige = str((z.attributes.get("friendly_name") if z else "") or pid.split(".")[-1]).lower()
+            if anzeige.split(" ")[0] == vorname or pid.split(".")[-1].lower() == vorname:
+                return pid
+        return None
+
+    def _person_fuer(self, schluessel: str, d: dict[str, Any], personen: dict[str, dict[str, Any]]) -> str:
+        p = self.daten["eingaben"]["dokument_person"].get(schluessel) or (d.get("kopf") or {}).get("person") or ""
+        if not p:
+            text = f"{d.get('titel') or ''} {(d.get('kommunikation') or {}).get('betreff') or ''}"
+            p = kommunikation.person_erkennen(text, {(e.get("name") or "").split(" ")[0]: k for k, e in
+                                                     personen.items() if not e.get("ziel")})
+        if not p:
+            aktive = [k for k, e in personen.items() if not e.get("ziel")]
+            if len(aktive) == 1:
+                p = aktive[0]
+        return self._aufloesen(p)
+
+    # ------------------------------------------------------------------ Auswerten
+
+    async def _berechnen(self) -> None:
+        personen = self._personen()
+        aus_dok = set(self.daten["eingaben"].get("dokumente_aus") or [])
+        zeilen: list[dict[str, Any]] = []
+        km: list[dict[str, Any]] = []
+        komm: list[dict[str, Any]] = []
+        stand_la: dict[str, str] = {}
+        stand_sonst: dict[str, str] = {}
+        summen: list[dict[str, Any]] = []
+        dokumente_liste = []
+        for k, d in self.daten["dokumente"].items():
+            if d.get("art") in _UNWICHTIG:
+                continue
+            p = self._person_fuer(k, d, personen)
+            stand = (d.get("kopf") or {}).get("datenstand") or d.get("datum") or ""
+            aus = k in aus_dok
+            dokumente_liste.append({
+                "key": k, "titel": d.get("titel"), "quelle": d.get("quelle"), "art": d.get("art"),
+                "art_name": erkennen.ARTEN.get(d.get("art"), d.get("art")), "person": p, "datum": d.get("datum"),
+                "datenstand": (d.get("kopf") or {}).get("datenstand"), "zeitraum": (d.get("kopf") or {}).get("zeitraum"),
+                "zeilen": len(d.get("zeilen") or []), "krankmeldungen": len(d.get("krankmeldungen") or []),
+                "bereiche": (d.get("statistik") or {}).get("bereiche") or {}, "weg": (d.get("statistik") or {}).get("weg"),
+                "unsicher": (d.get("statistik") or {}).get("unsicher") or 0, "hinweise": d.get("hinweise") or [],
+                "url": d.get("url"), "ausgeblendet": aus, "gelesen": d.get("gelesen"),
+                "manuell_zugeordnet": k in self.daten["eingaben"]["dokument_person"]})
+            if aus:
+                continue
+            for z in d.get("zeilen") or []:
+                zeilen.append({**z, "person": p, "dok": k, "dok_stand": stand})
+            for i, kmel in enumerate(d.get("krankmeldungen") or []):
+                km.append({**kmel, "person": p, "id": f"{k}#{i}", "dok": k, "url": d.get("url"),
+                           "titel": d.get("titel")})
+            if d.get("kommunikation"):
+                komm.append({**d["kommunikation"], "person": d["kommunikation"].get("person") or p, "dok": k})
+            if p and stand:
+                ziel = stand_la if d.get("art") == "leistungsauskunft" else stand_sonst
+                ziel[p] = max(ziel.get(p, ""), stand)
+            if d.get("art") == "patientenquittung":
+                summen.append({"person": p, "dok": k, "summen": (d.get("kopf") or {}).get("summen") or {},
+                               "zeitraum": (d.get("kopf") or {}).get("zeitraum")})
+        aktive_keys = [k for k, e in personen.items() if not e.get("ziel")]
+        einzige = aktive_keys[0] if len(aktive_keys) == 1 else ""
+        for k, kmel in self.daten["krankmeldungen"].items():
+            km.append({**kmel, "id": k, "person": self._aufloesen(kmel.get("person") or "") or einzige,
+                       "manuell": True})
+        for c in self.daten["kommunikation"].values():
+            komm.append({**c, "person": self._aufloesen(c.get("person") or "")})
+        for k, c in self.daten["kommunikation_eigen"].items():
+            komm.append({**c, "id": k, "person": self._aufloesen(c.get("person") or ""), "eigen": True,
+                         "quelle": "eigen"})
+        komm.sort(key=lambda c: c.get("zeit") or c.get("datum") or "", reverse=True)
+        datenstaende = {p: stand_la.get(p) or stand_sonst.get(p) for p in set(stand_la) | set(stand_sonst)}
+        eingaben = copy.deepcopy(self.daten["eingaben"])
+        medis: dict[str, dict[str, Any]] = {
+            k: {"anwendung": v["anwendung"], "gruppe_name": v.get("gruppe") or None, "quelle": "ki"}
+            for k, v in self.daten["ki"].items() if v.get("anwendung")}
+        for k, v in (eingaben.get("medikamente") or {}).items():
+            medis[k] = {**medis.get(k, {}), **v}
+            if v.get("anwendung"):
+                medis[k].pop("quelle", None)
+        eingaben["medikamente"] = medis
+        aktive = {k: v for k, v in personen.items() if not v.get("ziel")}
+        ausw = await self.hass.async_add_executor_job(auswertung.auswerten, zeilen, km, komm, aktive, datenstaende,
+                                                      summen, eingaben, self.heute(), self.land)
+        self.ergebnis = self._karten_daten(ausw, personen, komm, dokumente_liste)
+
+    def _karten_daten(self, ausw: dict[str, Any], personen: dict[str, dict[str, Any]], komm: list[dict[str, Any]],
+                      dokumente: list[dict[str, Any]]) -> dict[str, Any]:
+        ha_personen = []
+        for pid in self.hass.states.async_entity_ids("person"):
+            z = self.hass.states.get(pid)
+            ha_personen.append({"id": pid, "name": (z.attributes.get("friendly_name") if z else None) or pid})
+        jetzt = dt_util.now().isoformat(timespec="seconds")
+        personen_liste = []
+        for p in personen.values():
+            ap = (ausw["personen"].get(p["key"]) or {}).get("kpi") or {}
+            personen_liste.append({**p, "leistungen": ap.get("leistungen", 0), "datenstand": ap.get("datenstand")})
+        personen_liste.sort(key=lambda p: (bool(p.get("ziel")), -(p.get("leistungen") or 0), p["name"]))
+        return {
+            "version": VERSION, "stand": jetzt, "heute": self.heute(), "kasse": self.opt.get(CONF_KASSE),
+            "personen": personen_liste, "ha_personen": ha_personen,
+            "zeilen": [_kompakt(z) for z in ausw["zeilen"]], "erbringer": ausw["erbringer"], "icd": ausw["icd"],
+            "auswertung": ausw["personen"], "kommunikation": komm[:3000],
+            "dokumente": sorted(dokumente, key=lambda d: (d.get("datenstand") or d.get("datum") or ""), reverse=True),
+            "einstellungen": {"nur_admins": bool(self.opt.get(CONF_NUR_ADMINS)), "ordner": self.ordner,
+                              "hochladen_url": HOCHLADEN_URL, "land": self.land,
+                              "land_name": kalender.LAENDER.get(self.land), "ki": bool(self.opt.get(CONF_KI)),
+                              "paperless": bool(quellen.paperless_zugang(self.hass, self.opt.get(CONF_PAPERLESS)))},
+            "wissen": {"bereiche": wissen.BEREICHE, "gruende": kommunikation.GRUND_NAMEN,
+                       "gruende_icons": kommunikation.GRUND_ICONS, "kanaele": kommunikation.KANAELE,
+                       "richtungen": kommunikation.RICHTUNGEN, "sicherheit": wissen.SICHERHEIT, "seite": wissen.SEITE,
+                       "hinweis": wissen.HINWEIS_ALLGEMEIN, "quellen": {k: wissen.quelle(k) for k in wissen.Q},
+                       "laender": kalender.LAENDER, "stand": wissen.STAND_WISSEN},
+            "status": dict(self.status),
+        }
+
+    async def _ki_recherche(self, meldungen: list[str]) -> bool:
+        """Optional: unbekannte Arzneimittel über eine KI-Aufgabe (ai_task) einordnen – nur der Name geht raus."""
+        entity = self.opt.get(CONF_KI)
+        if not entity or not self.hass.services.has_service("ai_task", "generate_data"):
+            return False
+        offen = {}
+        for p in (self.ergebnis.get("auswertung") or {}).values():
+            for m in p.get("medikamente") or []:
+                if m["gruppe_name"] == "nicht zugeordnet" and m["key"] not in self.daten["ki"] and m["produkte"]:
+                    offen.setdefault(m["key"], m["produkte"][0]["name"])
+        neu = False
+        for key, name in list(offen.items())[: int(self.opt.get(CONF_KI_MAX) or 15)]:
+            try:
+                antwort = await self.hass.services.async_call(
+                    "ai_task", "generate_data",
+                    {"task_name": "Arzneimittel einordnen", "entity_id": entity,
+                     "instructions": f"Ordne das in Deutschland verordnete Mittel „{name}“ ein: Wirkstoff, "
+                                     "Wirkstoffgruppe und typisches Anwendungsgebiet in einfachen Worten (ein kurzer "
+                                     "Satz). Keine Dosierungsempfehlung. Unbekannt? Dann leer lassen.",
+                     "structure": {"wirkstoff": {"selector": {"text": {}}}, "gruppe": {"selector": {"text": {}}},
+                                   "anwendung": {"selector": {"text": {}}}}},
+                    blocking=True, return_response=True)
+            except Exception as err:  # noqa: BLE001
+                meldungen.append(f"KI-Recherche: {err}")
+                break
+            daten = (antwort or {}).get("data") or {}
+            self.daten["ki"][key] = {"name": name, "wirkstoff": str(daten.get("wirkstoff") or "")[:80],
+                                     "gruppe": str(daten.get("gruppe") or "")[:80],
+                                     "anwendung": str(daten.get("anwendung") or "")[:200],
+                                     "zeit": dt_util.now().isoformat(timespec="seconds")}
+            neu = True
+        return neu
+
+    # ------------------------------------------------------------------ Eingaben (Dienste)
+
+    async def async_hochladen(self, daten: bytes, dateiname: str, person: str | None) -> dict[str, Any]:
+        if not daten or not (b"%PDF" in daten[:1024] or dateiname.lower().endswith(".txt")):
+            return {"ok": False, "fehler": "Bitte eine PDF-Datei hochladen."}
+        pfad = await self.hass.async_add_executor_job(quellen.datei_schreiben, self.ordner, dateiname, daten)
+        name = pfad.rsplit("/", 1)[-1]
+        if person:
+            self.daten["eingaben"]["dokument_person"][f"datei:{name}"] = person
+        await self.async_aktualisieren("Hochgeladen", holen=False, nur_ordner=True)
+        d = self.daten["dokumente"].get(f"datei:{name}") or {}
+        return {"ok": True, "datei": name, "art": erkennen.ARTEN.get(d.get("art"), d.get("art")),
+                "zeilen": len(d.get("zeilen") or []), "krankmeldungen": len(d.get("krankmeldungen") or []),
+                "hinweise": d.get("hinweise") or []}
+
+    async def async_datei_importieren(self, pfad: str, person: str | None) -> dict[str, Any]:
+        if not self.hass.config.is_allowed_path(pfad):
+            return {"ok": False, "fehler": "Pfad ist nicht freigegeben (allowlist_external_dirs)."}
+        inhalt = await self.hass.async_add_executor_job(quellen.datei_lesen, pfad)
+        return await self.async_hochladen(inhalt, pfad.rsplit("/", 1)[-1], person)
+
+    async def async_an_paperless(self, schluessel: str) -> dict[str, Any]:
+        d = self.daten["dokumente"].get(schluessel) or {}
+        pfad = (d.get("meta") or {}).get("pfad")
+        if not schluessel.startswith("datei:") or not pfad:
+            return {"ok": False, "fehler": "Nur hochgeladene Dateien lassen sich an Paperless senden."}
+        zugang = quellen.paperless_zugang(self.hass, self.opt.get(CONF_PAPERLESS))
+        if not zugang:
+            return {"ok": False, "fehler": "Paperless-ngx ist nicht eingerichtet."}
+        inhalt = await self.hass.async_add_executor_job(quellen.datei_lesen, pfad)
+        aufgabe = await quellen.paperless_senden(self.hass, zugang, inhalt, d.get("titel") or "dokument.pdf",
+                                                 d.get("titel") or "")
+        return {"ok": True, "aufgabe": aufgabe}
+
+    async def async_person(self, felder: dict[str, Any]) -> dict[str, Any]:
+        key = felder.get("person") or ("m_" + uuid.uuid4().hex[:8])
+        if felder.get("loeschen"):
+            self.daten["personen"].pop(key, None)
+        else:
+            e = self.daten["personen"].setdefault(key, {"manuell": not key.startswith(("k", "n_"))})
+            for f in ("name", "person_entity", "kasse", "notiz", "farbe"):
+                if f in felder:
+                    if felder[f] in (None, ""):
+                        e.pop(f, None)
+                    else:
+                        e[f] = felder[f]
+            if "zusammenfuehren_in" in felder:
+                ziel = felder["zusammenfuehren_in"]
+                if ziel and self._aufloesen(ziel) != key:
+                    e["ziel"] = ziel
+                else:
+                    e.pop("ziel", None)
+        await self.async_aktualisieren("Person geändert", holen=False)
+        return {"person": key}
+
+    async def async_dokument_person(self, schluessel: str, person: str | None) -> dict[str, Any]:
+        z = self.daten["eingaben"]["dokument_person"]
+        if person:
+            z[schluessel] = person
+        else:
+            z.pop(schluessel, None)
+        await self.async_aktualisieren("Dokument zugeordnet", holen=False)
+        return {"dokument": schluessel, "person": z.get(schluessel)}
+
+    async def async_dokument_aus(self, schluessel: str, aus: bool) -> dict[str, Any]:
+        liste = set(self.daten["eingaben"].get("dokumente_aus") or [])
+        (liste.add if aus else liste.discard)(schluessel)
+        self.daten["eingaben"]["dokumente_aus"] = sorted(liste)
+        await self.async_aktualisieren("Dokument aus-/eingeblendet", holen=False)
+        return {"dokument": schluessel, "ausgeblendet": aus}
+
+    async def _eingabe(self, bereich: str, key: str, felder: dict[str, Any], grund: str) -> dict[str, Any]:
+        e = self.daten["eingaben"][bereich].setdefault(key, {})
+        for k, v in felder.items():
+            if v is None or v == "" or v == []:
+                e.pop(k, None)
+            else:
+                e[k] = v
+        if not e:
+            self.daten["eingaben"][bereich].pop(key, None)
+        await self.async_aktualisieren(grund, holen=False)
+        return {bereich: key, "eingabe": self.daten["eingaben"][bereich].get(key)}
+
+    async def async_medikament(self, key: str, felder: dict[str, Any]) -> dict[str, Any]:
+        return await self._eingabe("medikamente", key, felder, "Medikament geändert")
+
+    async def async_erkrankung(self, person: str, icd: str, felder: dict[str, Any]) -> dict[str, Any]:
+        return await self._eingabe("erkrankungen", f"{person}|{icd.upper()[:3]}", felder, "Erkrankung geändert")
+
+    async def async_krankmeldung(self, felder: dict[str, Any], loeschen: str | None = None) -> dict[str, Any]:
+        if loeschen:
+            self.daten["krankmeldungen"].pop(loeschen, None)
+            await self.async_aktualisieren("Krankmeldung gelöscht", holen=False)
+            return {"geloescht": loeschen}
+        key = felder.pop("id", None) or ("km_" + uuid.uuid4().hex[:8])
+        km = {k: v for k, v in felder.items() if v not in (None, "")}
+        if km.get("diagnose"):
+            km["diagnosen"] = [{"icd": c.upper(), "s": "", "seite": "", "t": ""}
+                               for c in re.findall(r"[A-Za-z]\d{2}(?:\.\d{1,2})?", km["diagnose"])]
+        if km.get("bis") and km.get("von") and km["bis"] < km["von"]:
+            km["von"], km["bis"] = km["bis"], km["von"]
+        km.setdefault("bis", km.get("von"))
+        self.daten["krankmeldungen"][key] = {**km, "quelle_art": "eigen"}
+        await self.async_aktualisieren("Krankmeldung gespeichert", holen=False)
+        return {"krankmeldung": key}
+
+    async def async_kommunikation(self, felder: dict[str, Any], loeschen: str | None = None) -> dict[str, Any]:
+        if loeschen:
+            if loeschen in self.daten["kommunikation_eigen"]:
+                self.daten["kommunikation_eigen"].pop(loeschen)
+            await self.async_aktualisieren("Eintrag gelöscht", holen=False)
+            return {"geloescht": loeschen}
+        key = felder.pop("id", None) or ("k_" + uuid.uuid4().hex[:8])
+        e = {k: v for k, v in felder.items() if v not in (None, "")}
+        e.setdefault("grund", kommunikation.grund(e.get("betreff", ""), e.get("notiz", "")))
+        e.setdefault("kanal", "telefon")
+        e.setdefault("richtung", "ausgang")
+        self.daten["kommunikation_eigen"][key] = e
+        await self.async_aktualisieren("Eintrag gespeichert", holen=False)
+        return {"eintrag": key}
+
+    async def async_neu_einlesen(self) -> dict[str, Any]:
+        for d in self.daten["dokumente"].values():
+            d["leser"] = 0
+        self.daten["mail_uids"] = {"kommunikation": [], "dokumente": []}
+        return await self.async_aktualisieren("Neu einlesen", holen=True)
+
+    def datei_pfad(self, name: str) -> str | None:
+        """Pfad einer hochgeladenen Datei – nur für Dateien, die die Integration kennt."""
+        name = os.path.basename(name or "")
+        d = self.daten["dokumente"].get(f"datei:{name}")
+        return (d.get("meta") or {}).get("pfad") or os.path.join(self.ordner, name) if d else None
+
+    def diagnose(self) -> dict[str, Any]:
+        """Zählwerte je Dokument – ohne Namen, Diagnosen oder Medikamente (zum Prüfen des Auslesens)."""
+        return {"version": VERSION, "status": self.status,
+                "dokumente": [{"nr": i + 1, "art": d.get("art"), "quelle": d.get("quelle"),
+                               "statistik": d.get("statistik"), "leser": d.get("leser"),
+                               "datenstand": (d.get("kopf") or {}).get("datenstand"),
+                               "person_erkannt": bool((d.get("kopf") or {}).get("person"))}
+                              for i, d in enumerate(v for v in self.daten["dokumente"].values()
+                                                    if v.get("art") not in _UNWICHTIG)],
+                "ignoriert": sum(1 for d in self.daten["dokumente"].values() if d.get("art") in _UNWICHTIG),
+                "personen": len(self._personen()), "krankmeldungen_eigen": len(self.daten["krankmeldungen"]),
+                "kommunikation": len(self.daten["kommunikation"])}
+
+    async def async_probelauf(self, text: str, titel: str) -> dict[str, Any]:
+        erg = await self.hass.async_add_executor_job(erkennen.lesen, None, text, {"titel": titel}, self.heute())
+        return {"art": erg["art"], "kopf": {k: v for k, v in erg["kopf"].items() if k != "kvnr"},
+                "zeilen": erg["zeilen"][:50], "krankmeldungen": erg["krankmeldungen"], "statistik": erg["statistik"],
+                "hinweise": erg["hinweise"]}
+
+
+def _kompakt(z: dict[str, Any]) -> dict[str, Any]:
+    r: dict[str, Any] = {"id": z["id"], "p": z.get("person") or "", "b": z["bereich"], "d": z.get("datum")}
+    for lang, kurz in (("von", "von"), ("bis", "bis"), ("verordnet", "vo"), ("abgabe", "ab"), ("betrag", "bt"),
+                       ("zuzahlung", "zz"), ("eigenanteil", "ea"), ("bereich_name", "bn"), ("quelle_art", "qa"),
+                       ("dok", "q")):
+        if z.get(lang) not in (None, ""):
+            r[kurz] = z[lang]
+    if z.get("erbringer"):
+        r["e"] = z["erbringer"].get("key")
+    if z.get("verordner"):
+        r["v"] = z["verordner"].get("key")
+    if z.get("diagnosen"):
+        r["dg"] = [[d["icd"], d.get("s") or "", d.get("seite") or "", d.get("t") or ""] for d in z["diagnosen"]]
+    if z.get("leistungen"):
+        r["l"] = [{k: v for k, v in lst.items() if v not in (None, "")} for lst in z["leistungen"]]
+    if z.get("arzneimittel"):
+        r["am"] = [{k2: v for k2, v in (("n", m.get("name")), ("pzn", m.get("pzn")), ("a", m.get("n")),
+                                         ("w", m.get("wirkstoff")), ("dos", m.get("dosierung")),
+                                         ("st", m.get("staerke_text")), ("bt", m.get("betrag")))
+                    if v not in (None, "")} for m in z["arzneimittel"]]
+    if z.get("unsicher"):
+        r["u"] = 1
+    return r
+
+
+def _datum_aus_http(wert: str | None) -> str | None:
+    if not wert:
+        return None
+    try:
+        from email.utils import parsedate_to_datetime  # noqa: PLC0415
+
+        return parsedate_to_datetime(wert).date().isoformat()
+    except (TypeError, ValueError):
+        return None

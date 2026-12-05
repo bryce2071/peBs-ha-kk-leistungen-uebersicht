@@ -1,0 +1,27 @@
+# Hinweise für Claude
+
+## Versionsnummern und Releases
+
+- Jede Änderung an `custom_components/` bekommt eine neue Versionsnummer `x.y.z`: Fehlerbehebung → z, neue Funktion → y, große Umstellung → x.
+- Die Nummer steht an diesen Stellen und muss überall gleich sein (der Test `tests/test_paket.py` prüft das):
+  - `custom_components/pebs_kk_leistungen/manifest.json` („version“)
+  - `custom_components/pebs_kk_leistungen/const.py` (`VERSION`)
+  - `custom_components/pebs_kk_leistungen/frontend/pebs-kk-leistungen-karte.js` (`VERSION`)
+- Nach dem Push auf `main` legt die Action „Release“ (`.github/workflows/release.yml`) Tag und GitHub-Release mit dieser Nummer an (ohne „v“, z. B. `1.0.0`). Die Commit-Texte seit dem letzten Release werden zu den Release-Notes, die Home Assistant im Update-Dialog zeigt – deshalb als Betreff „x.y.z: Was ist neu“ und darunter kurz auf Deutsch, was sich ändert.
+- Ohne neue Nummer gibt es kein Release, und der Marketplace in Home Assistant bietet kein Update an; die Action schlägt dann fehl. Tags und Releases nicht von Hand anlegen oder verschieben.
+- In Home Assistant installieren: warten, bis GitHub das Release in der Liste zeigt (`gh api repos/bryce2071/peBs-ha-kk-leistungen-uebersicht/releases --jq '.[0].tag_name'`), dann im Marketplace `update_information` und `download` für dieses Repo, danach Home Assistant neu starten.
+
+## Datenschutz (Gesundheitsdaten!)
+
+- Das Repo ist öffentlich: keine echten Namen, Versichertennummern, Diagnosen, Medikamente, Praxen, Adressen, Nummern oder Dokumenttexte in Code, Tests, Kommentaren oder Commits – auch nicht „anonymisiert“ nachgebaut. Beispiele in `tests/beispiele.py` sind frei erfunden.
+- Echte Dokumente nur in Home Assistant prüfen und dabei nur Zählwerte ansehen (Dienst `pebs_kk_leistungen.diagnose`, Diagnosedaten der Integration); Inhalte nicht in den Chat übernehmen.
+- Die Integration liest nur (Paperless, WebDAV, IMAP mit `readonly`/`BODY.PEEK`) und speichert keine Zugangsdaten. Sensoren und Kalender zeigen Namen von Medikamenten, Ärzten und Diagnosen nur, wenn „nur Administratoren“ ausgeschaltet ist.
+
+## Aufbau
+
+- Reine Logik ohne Home Assistant (testbar mit `python -m pytest tests`): `pdf_lesen.py` (Textstücke mit Position), `zellen.py` (Datum, Zellen, Leistungserbringer, Diagnosen, Codes, Wirkstärke, Dosierung), `leistungsauskunft.py` (Spalten über Positionen, sonst Textweg), `patientenquittung.py`, `medikationsliste.py`, `krankmeldung.py`, `erkennen.py` (welches Dokument), `kommunikation.py` (Grund, Richtung, Kanal), `kalender.py` (Feiertage, Arbeitstage), `auswertung.py` (Zusammenführen, Medikamente mit Dosisänderungen, Erkrankungen, Ärzte, Zahn-Bonus, Kosten, Krankmeldungen, Hinweise), `wissen.py` (Wirkstoffliste, ICD-Kapitel, Fachgruppen, Hilfsmittelgruppen, Quellen mit Stand).
+- Home-Assistant-Teil: `koordinator.py` (Abläufe, Speicher, Personen, Dienste), `quellen.py` (Ordner, Paperless, WebDAV, IMAP), `__init__.py` (Dienste, Websocket `pebs_kk_leistungen/daten` und `/abonnieren`, Hochladen), `config_flow.py`, `sensor.py`, `button.py`, `calendar.py`, `diagnostics.py`, Karte in `frontend/`.
+- `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach, damit `koordinator.py` ohne Home Assistant getestet werden kann.
+- Ändert sich das Auslesen so, dass alte Ergebnisse falsch wären: `LESER_VERSION` in `const.py` erhöhen – dann werden alle Dokumente neu gelesen.
+- Angaben in `wissen.py` (Anwendungen, Zuschüsse, Fristen) immer mit Quelle und Stand pflegen; Texte sachlich, keine Therapie- oder Dosierungsempfehlungen.
+- Diagramme in der Karte: feste Farbe je Bereich (`BEREICH_REIHE`), Tooltip und Tabellenansicht zu jedem Diagramm, eine Y-Achse.
