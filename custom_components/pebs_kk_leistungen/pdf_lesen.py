@@ -134,6 +134,7 @@ class _Besucher:
         self.doppelt = 0
         self.mehrzeilig = 0
         self.korrigiert = 0
+        self.getrennt = 0
         self.seite_erste: tuple[list[float], list[float]] | None = None
         # ab pypdf 7 wird Formulartext nicht mehr ein zweites Mal gemeldet
         self.doppelt_moeglich = _pypdf_hauptversion() < 7
@@ -231,6 +232,63 @@ class _Besucher:
                                    "t": re.sub(r"\s+", " ", stueck.replace(NBSP, " ")).strip(), "h": round(h, 2)})
 
 
+_NEU_GESETZT = (b"Tm", b"Td", b"TD", b"T*")
+_NEUE_ZEILE_MIT_TEXT = (b"'", b'"')
+
+
+def _stuecke_trennen(seite: Any) -> int:
+    """Nach jedem Setzen der Textposition ein wirkungsloses „1 0 0 1 0 0 cm“ einfügen (nur für das Auslesen).
+
+    pypdf fasst Text auf derselben Grundlinie zu einem Stück zusammen, wenn kein Textblock dazwischen endet – dann
+    landen nebeneinanderliegende Zellen in einer Spalte –, und merkt sich je nach Erzeuger die falsche Position.
+    Bei „cm“ gibt pypdf das bisherige Stück aus und merkt sich die aktuelle Position; so beginnt an jeder neu
+    gesetzten Position ein eigenes Stück mit der richtigen Lage. Die PDF selbst bleibt unverändert (die Seite
+    gehört zu einem nur hier genutzten Leser). Rückgabe: Zahl der Einfügungen.
+    """
+    try:
+        from pypdf.generic import NameObject, NumberObject  # noqa: PLC0415
+
+        inhalt = seite.get_contents()
+        if inhalt is None:
+            return 0
+        alt = inhalt.operations
+    except Exception as err:  # noqa: BLE001 – dann eben ohne Trennung
+        _LOGGER.debug("Inhalt der Seite nicht zerlegbar: %s", err)
+        return 0
+    # Erzeuger, die jedes Zeichen einzeln setzen: dort setzt pypdf die Wörter besser selbst zusammen
+    textbefehle = zeichen = 0
+    for operanden, op in alt:
+        if op in (b"Tj", b"'", b'"', b"TJ") and operanden:
+            textbefehle += 1
+            stuecke = operanden[0] if op == b"TJ" else operanden[-1:]
+            try:
+                zeichen += sum(len(x) for x in stuecke if isinstance(x, (str, bytes)))
+            except TypeError:
+                pass
+    if not textbefehle or zeichen / textbefehle < 3:
+        return 0
+    einheit = [NumberObject(1), NumberObject(0), NumberObject(0), NumberObject(1), NumberObject(0), NumberObject(0)]
+    neu: list[tuple[Any, bytes]] = []
+    zahl = 0
+    for operanden, op in alt:
+        if op in _NEUE_ZEILE_MIT_TEXT:
+            neu.append((list(einheit), b"cm"))
+            zahl += 1
+        neu.append((operanden, op))
+        if op in _NEU_GESETZT:
+            neu.append((list(einheit), b"cm"))
+            zahl += 1
+    if not zahl:
+        return 0
+    try:
+        inhalt.operations = neu
+        seite[NameObject("/Contents")] = inhalt
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("Getrennter Inhalt nicht gesetzt: %s", err)
+        return 0
+    return zahl
+
+
 def seiten(daten: bytes, max_seiten: int = MAX_SEITEN) -> list[dict[str, Any]]:
     """Je Seite Breite, Höhe und Textstücke {x, y (von oben), t, h}, sortiert nach Zeile und Spalte."""
     leser = _leser(daten)
@@ -244,6 +302,7 @@ def seiten(daten: bytes, max_seiten: int = MAX_SEITEN) -> list[dict[str, Any]]:
         box = seite.mediabox
         breite, hoehe = float(box.width), float(box.height)
         b = _Besucher(seite, hoehe, float(box.left), float(box.bottom))
+        b.getrennt = _stuecke_trennen(seite)
         try:
             seite.extract_text(visitor_text=b.text, visitor_operand_before=b.vorher, visitor_operand_after=b.nachher)
         except Exception as err:  # noqa: BLE001
@@ -253,7 +312,7 @@ def seiten(daten: bytes, max_seiten: int = MAX_SEITEN) -> list[dict[str, Any]]:
         b.teile.sort(key=lambda s: (s["y"], s["x"]))
         aus.append({"nr": nr, "breite": breite, "hoehe": hoehe, "teile": b.teile,
                     "formulare": b.formulare, "doppelt": b.doppelt, "mehrzeilig": b.mehrzeilig,
-                    "korrigiert": b.korrigiert})
+                    "korrigiert": b.korrigiert, "getrennt": b.getrennt})
     return aus
 
 

@@ -77,11 +77,12 @@ def test_text_ersatzweg_wie_paperless(la_pdf):
     assert {d["icd"] for d in kh["diagnosen"]} == {"K35.8", "I10.90"}
 
 
-def test_zeilenweise_pdf_faellt_auf_text_zurueck(la_pdf_zeilen):
-    """Schreibt eine PDF die Spalten zeilenweise in ein Textstück, hilft der Textweg."""
+def test_zeilenweise_pdf_wird_getrennt(la_pdf_zeilen):
+    """Schreibt eine PDF eine ganze Zeile in einen Textblock, werden die Zellen trotzdem getrennt gelesen."""
     erg = erkennen.lesen(la_pdf_zeilen, None, {"titel": "Erhaltene Leistungen"}, HEUTE)
-    assert erg["art"] == "leistungsauskunft"
+    assert erg["art"] == "leistungsauskunft" and erg["statistik"]["weg"] == "positionen"
     assert _nach_bereich(erg["zeilen"]) == {"krankenhaus": 1, "zahn": 3, "ambulant": 8, "arznei": 8, "hilfsmittel": 2}
+    assert not erg["statistik"]["unsicher"]
 
 
 def test_erkennen_mit_pdf(la_pdf):
@@ -174,10 +175,10 @@ def test_positionen_info_mit_formularen_ohne_inhalte():
 
 
 def test_position_bei_zellen_auf_gleicher_grundlinie():
-    """pypdf merkt sich bei Textblöcken auf derselben Grundlinie die falsche Position – hier wird sie korrigiert."""
+    """pypdf (bis Version 6) merkt sich bei Textblöcken auf derselben Grundlinie die falsche Position – durch das
+    Trennen an jeder neu gesetzten Position stimmt sie."""
     seiten = pdf_lesen.seiten(beispiele.leistungsauskunft_pdf("zellen"))
-    if pdf_lesen._pypdf_hauptversion() < 7:  # ab pypdf 7 meldet pypdf die Position selbst richtig
-        assert sum(s["korrigiert"] for s in seiten) > 50
+    assert sum(s["getrennt"] for s in seiten) > 100
     kopf = next(z for s in seiten for z in pdf_lesen.zeilen(s["teile"]) if z["text"].startswith("Zeitraum"))
     assert [round(t["x"]) for t in kopf["teile"]] == [64, 159, 370, 581]
     assert all(t["x"] > 1 for s in seiten for t in s["teile"])
@@ -193,3 +194,25 @@ def test_aufbau_ohne_inhalte(la_pdf):
     text = str(stat["aufbau"])
     for verboten in ("Muster", "I10", "Beispiel", "Hypertonie", "Linden"):
         assert verboten not in text
+
+
+def test_einzeln_gesetzte_zeichen_bleiben_zusammen():
+    """Setzt ein Erzeuger jedes Zeichen einzeln, wird nicht getrennt – pypdf fügt die Wörter selbst zusammen."""
+    from io import BytesIO
+
+    from reportlab.pdfgen import canvas
+
+    puffer = BytesIO()
+    c = canvas.Canvas(puffer, pagesize=(842, 595))
+    to = c.beginText(100, 400)
+    to.setFont("Helvetica", 10)
+    x = 100.0
+    for zeichen in "Beispielwort und mehr":
+        to.setTextOrigin(x, 400)
+        to.textOut(zeichen)
+        x += c.stringWidth(zeichen, "Helvetica", 10)
+    c.drawText(to)
+    c.showPage()
+    c.save()
+    seite = pdf_lesen.seiten(puffer.getvalue())[0]
+    assert seite["getrennt"] == 0 and [t["t"] for t in seite["teile"]] == ["Beispielwort und mehr"]

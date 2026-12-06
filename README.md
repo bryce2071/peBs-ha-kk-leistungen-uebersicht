@@ -112,11 +112,12 @@ schicken. Sie wird einmal im Jahr aktualisiert und reicht bis zu 10 Jahre zurüc
 
 ## So wird gerechnet
 
-- **Auslesen der Leistungsauskunft:** bevorzugt über die Lage der Textstücke in der PDF (saubere Spalten). Positionen,
-  die die PDF-Bibliothek bei manchen Erzeugern falsch meldet (Zellen auf gemeinsamer Grundlinie, Text in
-  Formularobjekten), werden korrigiert; eine versetzte erste Spaltenbeschriftung wird ergänzt. Das Ergebnis wird mit
-  dem Textweg abgeglichen; passen Datum und Bereich kaum zusammen, gilt der Textweg und die Zeilen sind als
-  „unsicher“ markiert.
+- **Auslesen der Leistungsauskunft:** bevorzugt über die Lage der Textstücke in der PDF (saubere Spalten). Der Text
+  wird an jeder neu gesetzten Position getrennt, damit nebeneinanderliegende Zellen nicht zusammenfließen und ihre
+  Lage stimmt – auch bei Erzeugern, deren Positionen die PDF-Bibliothek sonst falsch meldet; Text in
+  Formularobjekten wird umgerechnet, eine versetzte erste Spaltenbeschriftung ergänzt, Spalten an den Daten
+  ausgerichtet. Das Ergebnis wird mit dem Textweg abgeglichen; passen Datum und Bereich kaum zusammen, gilt der
+  Textweg und die Zeilen sind als „unsicher“ markiert.
 - **Erstmals festgestellt:** erste Diagnose in den vorliegenden Daten. Steht sie schon am Anfang der Daten, heißt es
   „mindestens seit“. Verdachtsdiagnosen (V) und ausgeschlossene (A) zählen getrennt.
 - **Dauerhaft:** in mindestens vier Quartalen über mehr als ein Jahr oder in mindestens drei Jahren diagnostiziert;

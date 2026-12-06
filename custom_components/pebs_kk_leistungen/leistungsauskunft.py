@@ -374,6 +374,7 @@ def positionen_info(seiten: list[dict[str, Any]]) -> dict[str, Any]:
         "doppelt_verworfen": sum(s.get("doppelt", 0) for s in seiten),
         "mehrzeilig": sum(s.get("mehrzeilig", 0) for s in seiten),
         "position_korrigiert": sum(s.get("korrigiert", 0) for s in seiten),
+        "getrennt": sum(s.get("getrennt", 0) for s in seiten),
         "titel_einzeln": 0, "titel_in_mehreren_stuecken": 0, "kopf_erkannt": 0, "kopf_ergaenzt": 0,
         "kopf_teilweise": [], "umgebung": [],
     }
