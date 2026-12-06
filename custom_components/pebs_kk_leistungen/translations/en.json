@@ -43,14 +43,16 @@
       },
       "recherche": {
         "title": "Research",
-        "description": "The built-in list classifies most medicines. Optionally an AI task helps with unknown ones.",
+        "description": "The built-in list classifies most medicines itself. Unknown ones can be looked up.",
         "data": {
-          "ki_aufgabe": "AI task for unknown medicines",
+          "recherche": "Look up unknown medicines",
+          "ki_aufgabe": "AI service instead of Wikipedia (optional)",
           "ki_max": "Maximum per run"
         },
         "data_description": {
-          "ki_aufgabe": "Optional. Only the brand name of the medicine is sent to the selected service.",
-          "ki_max": "Requests per run (0 = none)."
+          "recherche": "Looks up medicines the built-in list does not know on Wikipedia – no account needed. Only the brand name is sent, never names, diagnoses or data.",
+          "ki_aufgabe": "Only if selected: ask this AI task instead of Wikipedia. Only the brand name is sent.",
+          "ki_max": "Lookups per run (0 = none)."
         }
       }
     },
@@ -110,13 +112,16 @@
       "recherche": {
         "title": "Research",
         "data": {
-          "ki_aufgabe": "AI task for unknown medicines",
+          "recherche": "Look up unknown medicines",
+          "ki_aufgabe": "AI service instead of Wikipedia (optional)",
           "ki_max": "Maximum per run"
         },
         "data_description": {
-          "ki_aufgabe": "Optional. Only the brand name of the medicine is sent to the selected service.",
-          "ki_max": "Requests per run (0 = none)."
-        }
+          "recherche": "Looks up medicines the built-in list does not know on Wikipedia – no account needed. Only the brand name is sent, never names, diagnoses or data.",
+          "ki_aufgabe": "Only if selected: ask this AI task instead of Wikipedia. Only the brand name is sent.",
+          "ki_max": "Lookups per run (0 = none)."
+        },
+        "description": "The built-in list classifies most medicines itself. Unknown ones can be looked up."
       }
     }
   },

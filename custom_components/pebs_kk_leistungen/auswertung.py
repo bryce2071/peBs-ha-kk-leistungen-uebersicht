@@ -203,6 +203,11 @@ def _mittel_info(m: dict[str, Any], eingaben: dict[str, Any]) -> dict[str, Any]:
         woerter = (m.get("wirkstoff") or m.get("name") or "").split()
         erstes = next((w for w in woerter if re.search(r"[A-Za-zÄÖÜäöü]{2}", w)), "")
         key = "n:" + wissen.normalisieren(erstes) if erstes else "p:" + (m.get("pzn") or "?")
+        # nachgeschlagen: Handelsname gehört zu einem Wirkstoff der Liste → mit dessen Mitteln zusammen
+        ziel = (eingaben.get("zuordnung") or {}).get(key)
+        bekannt = wissen.wirkstoff_finden(ziel) if ziel else None
+        if bekannt:
+            info, key = bekannt, "w:" + bekannt["wirkstoff"].lower()
     eigen = (eingaben.get("medikamente") or {}).get(key) or {}
     return {"key": key, "info": info, "eigen": eigen}
 
@@ -262,9 +267,10 @@ def medikamente_bilden(zeilen: list[dict[str, Any]], eingaben: dict[str, Any], d
             "atc_gruppe": info.get("atc_gruppe") or "-", "gruppe": info.get("gruppe") or "",
             "gruppe_name": eigen.get("gruppe_name") or info.get("gruppe_name") or "nicht zugeordnet",
             "anwendung": eigen.get("anwendung") or info.get("anwendung") or "",
-            "anwendung_eigen": bool(eigen.get("anwendung")) and eigen.get("quelle") != "ki",
-            "anwendung_quelle": ("ki" if eigen.get("quelle") == "ki" and eigen.get("anwendung") else
-                                 "eigen" if eigen.get("anwendung") else "wissen" if info.get("anwendung") else ""),
+            "anwendung_eigen": bool(eigen.get("anwendung")) and eigen.get("quelle") not in ("ki", "wikipedia"),
+            "anwendung_quelle": (eigen["quelle"] if eigen.get("quelle") in ("ki", "wikipedia") and eigen.get("anwendung")
+                                 else "eigen" if eigen.get("anwendung") else "wissen" if info.get("anwendung") else ""),
+            "anwendung_url": eigen.get("url") or "" if eigen.get("quelle") == "wikipedia" else "",
             "icd": eigen.get("icd") or info.get("icd") or [],
             "notiz": eigen.get("notiz") or "", "ausgeblendet": bool(eigen.get("ausgeblendet")),
             "rezepte": len({(x["zeile"]) for x in e}), "packungen": round(sum(x["n"] for x in e), 1),

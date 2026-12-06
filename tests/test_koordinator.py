@@ -116,3 +116,27 @@ def test_gespeichert_und_wieder_geladen(kk, tmp_path):
     assert erg["status"] == "ok"
     p = _person(k2)["key"]
     assert k2.ergebnis["auswertung"][p]["krankmeldungen"]["gesamt"]["bescheinigungen"] == 2
+
+
+def test_recherche_schalter_und_wikipedia(kk, monkeypatch):
+    gefragt = []
+
+    async def abrufen(url):
+        gefragt.append(url)
+        return 200, {"type": "standard", "title": "Ibuprofen", "description": "chemische Verbindung",
+                     "extract": "Ibuprofen ist ein Arzneistoff gegen Schmerzen. Mehr nicht.",
+                     "content_urls": {"desktop": {"page": "https://de.wikipedia.org/wiki/Ibuprofen"}}}
+
+    monkeypatch.setattr(kk, "_abrufen", abrufen)
+    kk.ergebnis["auswertung"] = {"alle": {"medikamente": [
+        {"key": "n:beispielfen", "gruppe_name": "nicht zugeordnet", "produkte": [{"name": "BEISPIELFEN 400MG"}]}]}}
+    assert kk._recherche_art() == "" and not asyncio.run(kk._ki_recherche([]))  # aus: nichts geht hinaus
+    assert gefragt == []
+    kk.opt["recherche"] = True
+    assert kk._recherche_art() == "wikipedia"
+    assert asyncio.run(kk._ki_recherche([])) is True
+    eintrag = kk.daten["ki"]["n:beispielfen"]
+    assert eintrag["quelle"] == "wikipedia" and eintrag["wirkstoff"] == "Ibuprofen" and eintrag["gefunden"]
+    assert len(gefragt) == 1 and not asyncio.run(kk._ki_recherche([]))  # schon nachgeschlagen
+    kk.opt.update({"recherche": None, "ki_aufgabe": "ai_task.gibt_es_nicht"})  # alte Einstellung: KI gewählt = an
+    assert kk._recherche_art() == "wikipedia"  # die gewählte KI-Aufgabe gibt es nicht

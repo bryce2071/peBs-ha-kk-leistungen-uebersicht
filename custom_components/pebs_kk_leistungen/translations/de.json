@@ -43,14 +43,16 @@
       },
       "recherche": {
         "title": "Recherche",
-        "description": "Die eingebaute Wirkstoffliste ordnet die meisten Medikamente selbst ein (Wirkstoff, Gruppe, Anwendung). Optional hilft eine KI-Aufgabe bei unbekannten Mitteln.",
+        "description": "Die eingebaute Wirkstoffliste ordnet die meisten Medikamente selbst ein (Wirkstoff, Gruppe, Anwendung). Unbekannte Mittel kann die Integration nachschlagen.",
         "data": {
-          "ki_aufgabe": "KI-Aufgabe für unbekannte Medikamente",
+          "recherche": "Unbekannte Medikamente nachschlagen",
+          "ki_aufgabe": "KI-Dienst statt Wikipedia (optional)",
           "ki_max": "Höchstens je Durchlauf"
         },
         "data_description": {
-          "ki_aufgabe": "Optional. Medikamente, die die eingebaute Wirkstoffliste nicht kennt, werden über diese KI-Aufgabe (ai_task) eingeordnet. Dabei geht nur der Handelsname des Mittels an den gewählten Dienst – keine Namen, Diagnosen oder Daten.",
-          "ki_max": "Anfragen je Durchlauf (0 = keine)."
+          "recherche": "Schlägt Mittel, die die Wirkstoffliste nicht kennt, bei Wikipedia nach – ohne Konto. Hinaus geht nur der Handelsname (z. B. „Ibuflam“), keine Namen, Diagnosen oder Daten.",
+          "ki_aufgabe": "Nur wenn gewählt: diese KI-Aufgabe statt Wikipedia fragen. Auch dorthin geht nur der Handelsname.",
+          "ki_max": "Nachschlagen je Durchlauf (0 = keine)."
         }
       }
     },
@@ -110,13 +112,16 @@
       "recherche": {
         "title": "Recherche",
         "data": {
-          "ki_aufgabe": "KI-Aufgabe für unbekannte Medikamente",
+          "recherche": "Unbekannte Medikamente nachschlagen",
+          "ki_aufgabe": "KI-Dienst statt Wikipedia (optional)",
           "ki_max": "Höchstens je Durchlauf"
         },
         "data_description": {
-          "ki_aufgabe": "Optional. Medikamente, die die eingebaute Wirkstoffliste nicht kennt, werden über diese KI-Aufgabe (ai_task) eingeordnet. Dabei geht nur der Handelsname des Mittels an den gewählten Dienst – keine Namen, Diagnosen oder Daten.",
-          "ki_max": "Anfragen je Durchlauf (0 = keine)."
-        }
+          "recherche": "Schlägt Mittel, die die Wirkstoffliste nicht kennt, bei Wikipedia nach – ohne Konto. Hinaus geht nur der Handelsname (z. B. „Ibuflam“), keine Namen, Diagnosen oder Daten.",
+          "ki_aufgabe": "Nur wenn gewählt: diese KI-Aufgabe statt Wikipedia fragen. Auch dorthin geht nur der Handelsname.",
+          "ki_max": "Nachschlagen je Durchlauf (0 = keine)."
+        },
+        "description": "Die eingebaute Wirkstoffliste ordnet die meisten Medikamente selbst ein (Wirkstoff, Gruppe, Anwendung). Unbekannte Mittel kann die Integration nachschlagen."
       }
     }
   },

@@ -13,13 +13,24 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import auswertung, erkennen, kalender, kommunikation, leistungsauskunft, medikationsliste, quellen, wissen
+from . import (
+    auswertung,
+    erkennen,
+    kalender,
+    kommunikation,
+    leistungsauskunft,
+    medikationsliste,
+    nachschlagen,
+    quellen,
+    wissen,
+)
 from .const import (
     CONF_DRIVE_ORDNER,
     CONF_IMAP,
@@ -34,6 +45,7 @@ from .const import (
     CONF_PAPERLESS,
     CONF_PAPERLESS_SUCHE,
     CONF_PERSONEN,
+    CONF_RECHERCHE,
     CONF_WEBDAV,
     DOMAIN,
     HOCHLADEN_URL,
@@ -522,14 +534,21 @@ class KKLeistungen:
         komm.sort(key=lambda c: c.get("zeit") or c.get("datum") or "", reverse=True)
         datenstaende = {p: stand_la.get(p) or stand_sonst.get(p) for p in set(stand_la) | set(stand_sonst)}
         eingaben = copy.deepcopy(self.daten["eingaben"])
-        medis: dict[str, dict[str, Any]] = {
-            k: {"anwendung": v["anwendung"], "gruppe_name": v.get("gruppe") or None, "quelle": "ki"}
-            for k, v in self.daten["ki"].items() if v.get("anwendung")}
+        medis: dict[str, dict[str, Any]] = {}
+        zuordnung: dict[str, str] = {}
+        for k, v in self.daten["ki"].items():  # Ergebnisse der Recherche (Wikipedia oder KI-Aufgabe)
+            if v.get("wirkstoff") and wissen.wirkstoff_finden(v["wirkstoff"]):
+                zuordnung[k] = v["wirkstoff"]  # Handelsname → bekannter Wirkstoff: dessen Angaben gelten
+            if v.get("anwendung"):
+                medis[k] = {"anwendung": v["anwendung"], "gruppe_name": v.get("gruppe") or None,
+                            "quelle": v.get("quelle") or nachschlagen.QUELLE_KI, "url": v.get("url") or ""}
         for k, v in (eingaben.get("medikamente") or {}).items():
             medis[k] = {**medis.get(k, {}), **v}
             if v.get("anwendung"):
                 medis[k].pop("quelle", None)
+                medis[k].pop("url", None)
         eingaben["medikamente"] = medis
+        eingaben["zuordnung"] = zuordnung
         aktive = {k: v for k, v in personen.items() if not v.get("ziel")}
         ausw = await self.hass.async_add_executor_job(auswertung.auswerten, zeilen, km, komm, aktive, datenstaende,
                                                       summen, eingaben, self.heute(), self.land)
@@ -555,7 +574,7 @@ class KKLeistungen:
             "dokumente": sorted(dokumente, key=lambda d: (d.get("datenstand") or d.get("datum") or ""), reverse=True),
             "einstellungen": {"nur_admins": bool(self.opt.get(CONF_NUR_ADMINS)), "ordner": self.ordner,
                               "hochladen_url": HOCHLADEN_URL, "land": self.land,
-                              "land_name": kalender.LAENDER.get(self.land), "ki": bool(self.opt.get(CONF_KI)),
+                              "land_name": kalender.LAENDER.get(self.land), "recherche": self._recherche_art(),
                               "paperless": bool(quellen.paperless_zugang(self.hass, self.opt.get(CONF_PAPERLESS)))},
             "wissen": {"bereiche": wissen.BEREICHE, "gruende": kommunikation.GRUND_NAMEN,
                        "gruende_icons": kommunikation.GRUND_ICONS, "kanaele": kommunikation.KANAELE,
@@ -565,22 +584,68 @@ class KKLeistungen:
             "status": dict(self.status),
         }
 
-    async def _ki_recherche(self, meldungen: list[str]) -> bool:
-        """Optional: unbekannte Arzneimittel über eine KI-Aufgabe (ai_task) einordnen – nur der Name geht raus."""
+    def _recherche_art(self) -> str:
+        """„ki“ (gewählte KI-Aufgabe), „wikipedia“ oder "" (aus). Ältere Einstellungen: KI-Aufgabe gewählt = an."""
+        an = self.opt.get(CONF_RECHERCHE)
+        if an is None:
+            an = bool(self.opt.get(CONF_KI))
+        if not an or not int(self.opt.get(CONF_KI_MAX) or 0):
+            return ""
         entity = self.opt.get(CONF_KI)
-        if not entity or not self.hass.services.has_service("ai_task", "generate_data"):
+        if entity and self.hass.states.get(entity) is not None and self.hass.services.has_service(
+                "ai_task", "generate_data"):
+            return nachschlagen.QUELLE_KI
+        return nachschlagen.QUELLE_WIKIPEDIA
+
+    async def _abrufen(self, url: str) -> tuple[int, Any]:
+        """Eine Seite als JSON holen (für Wikipedia; mit Kennung der Integration, wie Wikimedia es verlangt)."""
+        import aiohttp  # noqa: PLC0415
+
+        session = async_get_clientsession(self.hass)
+        kopf = {"User-Agent": f"peBs-Krankenkassenleistungen/{VERSION} (+{REPO})", "Accept": "application/json"}
+        async with session.get(url, headers=kopf, timeout=aiohttp.ClientTimeout(total=15)) as antwort:
+            if antwort.status != 200:
+                return antwort.status, None
+            return 200, await antwort.json(content_type=None)
+
+    async def _ki_recherche(self, meldungen: list[str]) -> bool:
+        """Optional: unbekannte Arzneimittel nachschlagen – bei Wikipedia oder über eine gewählte KI-Aufgabe.
+
+        Hinaus geht nur der Handelsname. Nicht Gefundenes wird nach einiger Zeit erneut versucht.
+        """
+        art = self._recherche_art()
+        if not art:
             return False
-        offen = {}
+        jetzt = dt_util.now()
+        offen: dict[str, str] = {}
         for p in (self.ergebnis.get("auswertung") or {}).values():
             for m in p.get("medikamente") or []:
-                if m["gruppe_name"] == "nicht zugeordnet" and m["key"] not in self.daten["ki"] and m["produkte"]:
-                    offen.setdefault(m["key"], m["produkte"][0]["name"])
+                if m["gruppe_name"] != "nicht zugeordnet" or not m["produkte"]:
+                    continue
+                alt = self.daten["ki"].get(m["key"])
+                if alt and (alt.get("gefunden", bool(alt.get("anwendung"))) or alt.get("quelle") == art and not _veraltet(
+                        alt.get("zeit"), jetzt, nachschlagen.NOCHMAL_NACH_TAGEN)):
+                    continue
+                offen.setdefault(m["key"], m["produkte"][0]["name"])
         neu = False
         for key, name in list(offen.items())[: int(self.opt.get(CONF_KI_MAX) or 15)]:
+            zeit = dt_util.now().isoformat(timespec="seconds")
+            if art == nachschlagen.QUELLE_WIKIPEDIA:
+                try:
+                    ergebnis, fehler = await nachschlagen.wikipedia(self._abrufen, name)
+                except Exception as err:  # noqa: BLE001 – keine Verbindung o. Ä.
+                    ergebnis, fehler = None, str(err) or type(err).__name__
+                if fehler:
+                    meldungen.append(f"Recherche bei Wikipedia: {fehler}")
+                    break
+                self.daten["ki"][key] = {"name": name, "quelle": art, "zeit": zeit, "gefunden": bool(ergebnis),
+                                         **(ergebnis or {})}
+                neu = True
+                continue
             try:
                 antwort = await self.hass.services.async_call(
                     "ai_task", "generate_data",
-                    {"task_name": "Arzneimittel einordnen", "entity_id": entity,
+                    {"task_name": "Arzneimittel einordnen", "entity_id": self.opt.get(CONF_KI),
                      "instructions": f"Ordne das in Deutschland verordnete Mittel „{name}“ ein: Wirkstoff, "
                                      "Wirkstoffgruppe und typisches Anwendungsgebiet in einfachen Worten (ein kurzer "
                                      "Satz). Keine Dosierungsempfehlung. Unbekannt? Dann leer lassen.",
@@ -591,10 +656,10 @@ class KKLeistungen:
                 meldungen.append(f"KI-Recherche: {err}")
                 break
             daten = (antwort or {}).get("data") or {}
+            anwendung = str(daten.get("anwendung") or "")[:200]
             self.daten["ki"][key] = {"name": name, "wirkstoff": str(daten.get("wirkstoff") or "")[:80],
-                                     "gruppe": str(daten.get("gruppe") or "")[:80],
-                                     "anwendung": str(daten.get("anwendung") or "")[:200],
-                                     "zeit": dt_util.now().isoformat(timespec="seconds")}
+                                     "gruppe": str(daten.get("gruppe") or "")[:80], "anwendung": anwendung,
+                                     "quelle": art, "zeit": zeit, "gefunden": bool(anwendung)}
             neu = True
         return neu
 
@@ -743,7 +808,10 @@ class KKLeistungen:
                 "ignoriert": sum(1 for d in self.daten["dokumente"].values() if d.get("art") == "irrelevant"),
                 "nicht_lesbar": sum(1 for d in self.daten["dokumente"].values() if d.get("art") == "fehler"),
                 "personen": len(self._personen()), "krankmeldungen_eigen": len(self.daten["krankmeldungen"]),
-                "kommunikation": len(self.daten["kommunikation"])}
+                "kommunikation": len(self.daten["kommunikation"]),
+                "recherche": {"art": self._recherche_art() or "aus", "nachgeschlagen": len(self.daten["ki"]),
+                              "gefunden": sum(1 for v in self.daten["ki"].values() if v.get("gefunden", True)),
+                              "wirkstoff_bekannt": sum(1 for v in self.daten["ki"].values() if v.get("bekannt"))}}
 
     async def async_probelauf(self, text: str, titel: str) -> dict[str, Any]:
         erg = await self.hass.async_add_executor_job(erkennen.lesen, None, text, {"titel": titel}, self.heute())
@@ -786,3 +854,10 @@ def _datum_aus_http(wert: str | None) -> str | None:
         return parsedate_to_datetime(wert).date().isoformat()
     except (TypeError, ValueError):
         return None
+
+
+def _veraltet(zeit: str | None, jetzt: dt.datetime, tage: int) -> bool:
+    try:
+        return (jetzt - dt.datetime.fromisoformat(zeit or "")).days >= tage
+    except (TypeError, ValueError):
+        return True

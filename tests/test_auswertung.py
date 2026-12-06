@@ -147,3 +147,10 @@ def test_zeilen_nach_abdeckung_der_auskuenfte():
     behalten = auswertung._nach_abdeckung(unsicher + alt)
     assert sorted((z["dok"], z["datum"]) for z in behalten) == [
         ("la25", "2015-03-01"), ("la25", "2020-01-01"), ("la26", "2025-12-01")]
+
+
+def test_nachgeschlagener_handelsname_wird_wirkstoff():
+    mittel = {"name": "BEISPIELFEN 400MG", "pzn": "01234567"}
+    assert auswertung._mittel_info(mittel, {})["key"] == "n:beispielfen"
+    mi = auswertung._mittel_info(mittel, {"zuordnung": {"n:beispielfen": "Ibuprofen"}})
+    assert mi["key"] == "w:ibuprofen" and mi["info"]["wirkstoff"] == "Ibuprofen"

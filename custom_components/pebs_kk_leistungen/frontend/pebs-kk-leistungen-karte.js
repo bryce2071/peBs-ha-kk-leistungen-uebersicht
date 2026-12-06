@@ -5,7 +5,7 @@
  * Tooltip und Tabellenansicht zu jedem Diagramm.
  * Optionen: tab (Start-Reiter), person (Schlüssel oder person.xyz), titel.
  */
-const VERSION = "1.0.8";
+const VERSION = "1.0.9";
 const DOMAIN = "pebs_kk_leistungen";
 const STATUS_SENSOR = "sensor.pebs_kk_status";
 
@@ -1167,7 +1167,8 @@ class PebsKKLeistungenKarte extends HTMLElement {
     const offen = this._offen.has(id);
     let detail = "";
     if (offen) {
-      const quelle = { wissen: "laut Wirkstoffliste der Integration", ki: "von der KI-Recherche eingeordnet", eigen: "eigene Angabe" }[m.anwendung_quelle] || "";
+      const quelleText = { wissen: "laut Wirkstoffliste der Integration", ki: "von der KI-Recherche eingeordnet", wikipedia: "laut Wikipedia", eigen: "eigene Angabe" }[m.anwendung_quelle] || "";
+      const quelle = m.anwendung_url && /^https:\/\//.test(m.anwendung_url) ? `<a href="${esc(m.anwendung_url)}" target="_blank" rel="noopener noreferrer">${quelleText}</a>` : quelleText;
       const staerken = (m.staerken || []).map((s) => `<tr><td>${esc(s.text)}</td><td>${zeitraum(s.erstes, s.letztes)}</td><td class="zahl">${fmtZahl(s.anzahl, 0)}×</td></tr>`).join("");
       const erk = (m.erkrankungen || []).map((c) => { const e = (this._a.erkrankungen || []).find((x) => x.icd === c); return `<button class="echip" data-aktion="gehe" data-tab="erkrankungen" data-id="e:${esc(c)}"><b>${esc(c)}</b> ${esc(e?.name || "")}</button>`; }).join("");
       const jahre = Object.entries(m.jahre || {});

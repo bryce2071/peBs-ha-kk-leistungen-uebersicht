@@ -23,6 +23,7 @@ from .const import (
     CONF_PAPERLESS,
     CONF_PAPERLESS_SUCHE,
     CONF_PERSONEN,
+    CONF_RECHERCHE,
     CONF_WEBDAV,
     DOMAIN,
     IMAP_DOMAIN,
@@ -36,7 +37,7 @@ from .kalender import LAENDER
 
 KASSE = (CONF_KASSE, CONF_KASSE_MUSTER, CONF_MAIL_DOMAINS, CONF_PERSONEN, CONF_LAND, CONF_NUR_ADMINS)
 QUELLEN = (CONF_PAPERLESS, CONF_PAPERLESS_SUCHE, CONF_WEBDAV, CONF_DRIVE_ORDNER, CONF_IMAP, CONF_INTERVALL)
-RECHERCHE = (CONF_KI, CONF_KI_MAX)
+RECHERCHE = (CONF_RECHERCHE, CONF_KI, CONF_KI_MAX)
 ZAHLEN = {CONF_INTERVALL: (1, 168, "h"), CONF_KI_MAX: (0, 100, None)}
 
 
@@ -56,9 +57,13 @@ def _schema(hass: HomeAssistant, felder: tuple[str, ...], werte: dict[str, Any])
     s: dict[Any, Any] = {}
     for f in felder:
         standard = werte.get(f, STANDARD.get(f))
+        if f == CONF_KI and not hass.states.async_entity_ids("ai_task"):
+            continue  # ohne KI-Aufgabe in Home Assistant gäbe es nichts zu wählen
+        if f == CONF_RECHERCHE and CONF_RECHERCHE not in werte:
+            standard = bool(werte.get(CONF_KI))  # noch nicht gespeichert: an, wenn früher eine KI-Aufgabe gewählt war
         if f == CONF_PERSONEN:
             sel = selector.EntitySelector(selector.EntitySelectorConfig(domain="person", multiple=True))
-        elif f == CONF_NUR_ADMINS:
+        elif f in (CONF_NUR_ADMINS, CONF_RECHERCHE):
             sel = selector.BooleanSelector()
         elif f == CONF_LAND:
             sel = selector.SelectSelector(selector.SelectSelectorConfig(
@@ -94,7 +99,7 @@ def _bereinigen(felder: tuple[str, ...], eingabe: dict[str, Any], alt: dict[str,
             aus[f] = int(wert if wert not in (None, "") else STANDARD[f])
         elif f == CONF_PERSONEN:
             aus[f] = list(wert or [])
-        elif f == CONF_NUR_ADMINS:
+        elif f in (CONF_NUR_ADMINS, CONF_RECHERCHE):
             aus[f] = bool(wert)
         elif f == CONF_LAND:
             aus[f] = wert if wert in LAENDER else STANDARD[CONF_LAND]

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_kk_leistungen"
 NAME = "peBs Krankenkassenleistungen"
-VERSION = "1.0.8"
+VERSION = "1.0.9"
 REPO = "https://github.com/bryce2071/peBs-ha-kk-leistungen-uebersicht"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -37,6 +37,7 @@ CONF_DRIVE_ORDNER = "drive_ordner"
 CONF_IMAP = "imap_eintrag"
 CONF_INTERVALL = "intervall_stunden"
 CONF_LAND = "bundesland"
+CONF_RECHERCHE = "recherche"
 CONF_KI = "ki_aufgabe"
 CONF_KI_MAX = "ki_max"
 

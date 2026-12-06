@@ -31,8 +31,10 @@ Synology Drive (WebDAV), mailbox (IMAP). German user interface. Not medical advi
 - **Erkrankungen:** je ICD-Kategorie erste und letzte Diagnose, Quartale, Status (dauerhaft, mehrfach, einmalig,
   Verdacht), aktuell ja/nein, behandelnde Ärzte, passende Medikamente, Link zur Erklärung auf gesund.bund.de.
   Dazu: aus Medikamenten abgeleitete Anwendungen (wenn eine passende Diagnose fehlt) und ausgeschlossene Diagnosen.
-- **Medikamente und Rezepte:** Wirkstoff, Gruppe und übliche Anwendung (eingebaute Liste mit rund 300 Wirkstoffen,
-  optional KI-Recherche für unbekannte Mittel), erstes und letztes Rezept, Packungen, üblicher Abstand und das
+- **Medikamente und Rezepte:** Wirkstoff, Gruppe und übliche Anwendung (eingebaute Liste mit rund 300 Wirkstoffen;
+  unbekannte Mittel auf Wunsch bei Wikipedia oder über eine KI-Aufgabe nachschlagen – führt ein Handelsname zu einem
+  bekannten Wirkstoff, wird er mit dessen anderen Mitteln zusammengefasst), erstes und letztes Rezept, Packungen,
+  üblicher Abstand und das
   geschätzt **nächste Rezept**, letztes Rezept mit allen Mitteln, Verordner und Apotheke.
 - **Dosisänderungen:** wann sich die Wirkstärke oder – mit Medikationsliste – die Tagesdosis geändert hat und um
   wie viel (z. B. „5 mg → 10 mg (+100 %)“); ein Wechsel der Tablettenstärke bei gleicher Tagesdosis wird als solcher
@@ -62,7 +64,8 @@ Synology Drive (WebDAV), mailbox (IMAP). German user interface. Not medical advi
    hinzufügen, herunterladen und Home Assistant neu starten.
 2. Einstellungen → Geräte & Dienste → Integration hinzufügen → **peBs Krankenkassenleistungen**.
 3. Schritte: Krankenkasse und Personen (Erkennungswort, Mail-Domains, Bundesland, Datenschutz) → Quellen
-   (Paperless-ngx, Synology Drive/WebDAV, IMAP-Postfach, Intervall) → Recherche (optional KI-Aufgabe).
+   (Paperless-ngx, Synology Drive/WebDAV, IMAP-Postfach, Intervall) → Recherche (Schalter „Unbekannte
+   Medikamente nachschlagen“; ein KI-Dienst lässt sich nur wählen, wenn Home Assistant eine KI-Aufgabe hat).
 4. Karte auf einem Dashboard: `type: custom:pebs-kk-leistungen-karte` (wird automatisch geladen, keine Ressource
    nötig). Optionen: `tab` (Start-Reiter, z. B. `krankmeldungen`), `person` (Schlüssel oder `person.xyz`), `titel`.
 
@@ -81,8 +84,8 @@ schicken. Sie wird einmal im Jahr aktualisiert und reicht bis zu 10 Jahre zurüc
   Paperless senden“ auf Knopfdruck.
 - Die Auswertung liegt lokal im Speicher von Home Assistant (`.storage`), hochgeladene PDFs im Ordner
   `pebs_kk_leistungen` im Konfigurationsverzeichnis. Versichertennummern werden nur gekürzt angezeigt.
-- Die optionale KI-Recherche schickt nur den **Handelsnamen** eines unbekannten Mittels an die gewählte KI-Aufgabe –
-  keine Namen, Diagnosen oder Daten.
+- Nachschlagen ist aus, bis du es einschaltest. Dann geht nur der **Handelsname** eines unbekannten Mittels an
+  Wikipedia (bzw. an die gewählte KI-Aufgabe) – keine Namen, Diagnosen oder Daten.
 - Die Diagnose-Funktion (Dienst `diagnose`, Diagnosedaten der Integration) liefert nur Zählwerte – ohne Namen,
   Diagnosen oder Medikamente.
 
