@@ -54,14 +54,20 @@ def lesen(pdf: bytes | None, text: str | None, meta: dict[str, Any], heute: str)
             zeilen, stat = leistungsauskunft.aus_seiten(seiten)
             if stat.get("zusammengezogen", 0) > 3 and len(zeilen) < 3:
                 zeilen = []
-            if not zeilen:
-                info = leistungsauskunft.positionen_info(seiten)
-        if not zeilen:
-            zeilen, stat = leistungsauskunft.aus_text(text if (text or "").strip() else voll)
-            if info:
-                stat["positionen_info"] = info
+            info = leistungsauskunft.positionen_info(seiten)
+        text_zeilen, text_stat = leistungsauskunft.aus_text(text if (text or "").strip() else voll)
+        abgleich = leistungsauskunft.abgleich(zeilen, text_zeilen) if zeilen else None
+        if not zeilen or (abgleich and not abgleich["passt"]):
+            pos_stat = stat
+            zeilen, stat = text_zeilen, text_stat
+            if pos_stat.get("datensaetze"):
+                stat["positionen_verworfen"] = pos_stat.get("datensaetze")
             if zeilen:
                 hinweise.append("Spalten ohne Positionen gelesen – Namen und Diagnosetexte können ungenau sein.")
+        if info:
+            stat["positionen_info"] = info
+        if abgleich:
+            stat["abgleich"] = abgleich
         ergebnis["zeilen"], ergebnis["statistik"] = zeilen, stat
     elif medikationsliste.ist_medikationsliste(voll):
         ergebnis["art"] = "medikationsliste"
@@ -127,4 +133,8 @@ def statistik_ohne_inhalt(ergebnis: dict[str, Any]) -> dict[str, Any]:
             "krankmeldungen": len(ergebnis.get("krankmeldungen") or []), "hinweise": ergebnis.get("hinweise") or [],
             "datenstand": (ergebnis.get("kopf") or {}).get("datenstand"),
             "positionen_info": (ergebnis.get("statistik") or {}).get("positionen_info"),
+            "abgleich": (ergebnis.get("statistik") or {}).get("abgleich"),
+            "koepfe": (ergebnis.get("statistik") or {}).get("koepfe"),
+            "kopf_ergaenzt": (ergebnis.get("statistik") or {}).get("kopf_ergaenzt"),
+            "positionen_verworfen": (ergebnis.get("statistik") or {}).get("positionen_verworfen"),
             "zeitraum": (ergebnis.get("kopf") or {}).get("zeitraum")}

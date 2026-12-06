@@ -110,3 +110,60 @@ def test_positionen_info_ohne_inhalte(la_pdf):
     info = la.positionen_info(pdf_lesen.seiten(la_pdf))
     assert info["seiten"] == 9 and info["kopf_erkannt"] >= 5 and info["titel_einzeln"] >= 5
     assert "Muster" not in str(info) and "I10" not in str(info)
+
+
+def test_formulare_und_versetzter_kopf_wie_original(la_pdf):
+    """Andere PDF-Erzeuger: Text in Form-XObjects, Beschriftung der ersten Spalte eine halbe Zeile versetzt."""
+    original, _ = la.aus_seiten(pdf_lesen.seiten(la_pdf))
+    for stil, kopf in (("formulare", "gleich"), ("spalten", "versetzt"), ("formulare", "versetzt")):
+        seiten = pdf_lesen.seiten(beispiele.leistungsauskunft_pdf(stil, kopf))
+        zeilen, stat = la.aus_seiten(seiten)
+        assert zeilen == original, (stat, kopf)
+        assert stat["ohne_spalte"] == 0 and stat["koepfe"] == 5
+        assert stat.get("kopf_ergaenzt", 0) == (5 if kopf == "versetzt" else 0)
+        if stil == "formulare":
+            # Positionen aus dem Formular umgerechnet, der doppelt gemeldete Formulartext verworfen
+            assert sum(s["formulare"] for s in seiten) == sum(s["doppelt"] for s in seiten) > 20
+            texte = [t["t"] for s in seiten for t in s["teile"]]
+            assert texte.count("Klinikum Musterstadt,") == 1
+
+
+def test_lockerer_spaltenkopf_nur_nach_bereichstitel():
+    def t(x, text):
+        return {"x": x, "y": 100.0, "t": text, "h": 8.0}
+
+    ohne_erste = [t(150, "Leistungserbringer"), t(380, "Erläuterung und Diagnose"), t(770, "Stand 2026")]
+    assert la._spaltenkopf(ohne_erste) is None
+    kopf = la._spaltenkopf(ohne_erste, "ambulant")
+    assert kopf == [(0.0, "zeitraum"), (150, "erbringer"), (380, "diagnose")]
+    arznei = [t(160, "verordnet von"), t(340, "Abgabedatum"), t(435, "Lieferant/Apotheke"), t(613, "Arzneimittelname")]
+    assert [f for _x, f in la._spaltenkopf(arznei, "arznei")] == [
+        "verordnet", "verordner", "abgabe", "erbringer", "arzneimittel"]
+    # Deckblatt, Datenzeilen und Fremdes zwischen den Beschriftungen sind keine Kopfzeilen
+    deckblatt = [t(57, "Leistungen im Zeitraum"), t(210, "Datum des Datenabzugs"), t(630, "Leistungsbereiche")]
+    assert la._spaltenkopf(deckblatt, "ambulant") is None
+    daten = [t(64, "01.02.2025 bis"), t(159, "Dr. med. Erika Beispiel,"), t(380, "Diagnose unklar")]
+    assert la._spaltenkopf(daten, "ambulant") is None
+    dazwischen = [t(150, "Leistungserbringer"), t(250, "Praxis am See"), t(380, "Erläuterung und Diagnose")]
+    assert la._spaltenkopf(dazwischen, "ambulant") is None
+
+
+def test_abgleich_verwirft_verschobene_positionen():
+    txt = [{"bereich": "ambulant", "datum": f"2025-0{m}-01", "diagnosen": [{"icd": "I10.90"}]} for m in range(1, 9)]
+    gut = [dict(z) for z in txt]
+    assert la.abgleich(gut, txt)["passt"] and la.abgleich(gut, txt)["codes_gleich"] == 8
+    zusammengelegt = gut[:3]  # Datensätze verschluckt
+    assert not la.abgleich(zusammengelegt, txt)["passt"]
+    verschoben = [{**z, "datum": f"2024-0{i + 1}-15"} for i, z in enumerate(gut)]
+    assert not la.abgleich(verschoben, txt)["passt"]
+
+
+def test_positionen_info_mit_formularen_ohne_inhalte():
+    info = la.positionen_info(pdf_lesen.seiten(beispiele.leistungsauskunft_pdf("formulare", "versetzt")))
+    assert info["formulare"] > 20 and info["doppelt_verworfen"] == info["formulare"]
+    assert info["kopf_ergaenzt"] == 5 and info["kopf_erkannt"] == 0 and info["pypdf"]
+    umgebung = info["umgebung"][0]["zeilen"]
+    assert any(st[1] == "zeitraum" for z in umgebung for st in z["stuecke"])
+    text = str(info)
+    for verboten in ("Muster", "I10", "Klinikum", "Appendizitis", "X123", "Zahnfee", "Stand"):
+        assert verboten not in text

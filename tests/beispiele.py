@@ -112,62 +112,110 @@ SECTIONEN = [
 ]
 
 
-def leistungsauskunft_pdf(stil: str = "spalten") -> bytes:
-    """PDF im Aufbau der DAK-Leistungsauskunft. stil: „spalten“ (wie das Original) oder „zeilen“."""
+def leistungsauskunft_pdf(stil: str = "spalten", kopf: str = "gleich") -> bytes:
+    """PDF im Aufbau der DAK-Leistungsauskunft.
+
+    stil: „spalten“ (wie das Original, Spalte für Spalte geschrieben), „zeilen“ (Zeile für Zeile) oder
+    „formulare“ (Spaltenköpfe und jeder Datensatz in einem eigenen Form-XObject, wie es manche PDF-Erzeuger tun).
+    kopf: „gleich“ (alle Spaltenköpfe auf einer Höhe) oder „versetzt“ (Beschriftung der ersten Spalte eine halbe
+    Zeile tiefer, die übrigen mit einer zweiten Zeile darunter und einem Zusatz rechts daneben).
+    """
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.pdfgen import canvas
 
     breite, hoehe = landscape(A4)
     puffer = BytesIO()
     c = canvas.Canvas(puffer, pagesize=landscape(A4))
-    seiten: list[list[tuple[float, float, str]]] = []
+    seiten: list[list[tuple[float, float, str, str | None]]] = []
 
-    def neue_seite() -> list[tuple[float, float, str]]:
-        s = [(17.46, 7.39, "LEISTUNGSAUSKUNFT")]
+    def neue_seite() -> list[tuple[float, float, str, str | None]]:
+        s = [(17.46, 7.39, "LEISTUNGSAUSKUNFT", None)]
         seiten.append(s)
         return s
 
     s = neue_seite()
-    s += [(6.77, 15.0, "Name, Vorname: Muster, Max"), (6.77, 18.0, "Geburtsdatum: 01.01.1980"),
-          (6.77, 21.0, "Versichertennummer: X123456789"), (6.77, 26.0, "Leistungen im Zeitraum"),
-          (25.0, 26.0, "Leistungsbereiche"), (75.0, 26.0, "Datum des Datenabzugs"),
-          (6.77, 29.0, "01.01.2016 bis 01.04.2026"), (25.0, 29.0, "Krankenhaus- und Reha-Leistungen, Zahnmedizinische"),
-          (75.0, 29.0, "01.04.2026"), (25.0, 31.0, "Leistungen, Ambulante ärztliche Leistungen, Arzneimittel,"),
-          (25.0, 33.0, "Hilfsmittel")]
+    s += [(x, y, t, None) for x, y, t in (
+        (6.77, 15.0, "Name, Vorname: Muster, Max"), (6.77, 18.0, "Geburtsdatum: 01.01.1980"),
+        (6.77, 21.0, "Versichertennummer: X123456789"), (6.77, 26.0, "Leistungen im Zeitraum"),
+        (25.0, 26.0, "Leistungsbereiche"), (75.0, 26.0, "Datum des Datenabzugs"),
+        (6.77, 29.0, "01.01.2016 bis 01.04.2026"), (25.0, 29.0, "Krankenhaus- und Reha-Leistungen, Zahnmedizinische"),
+        (75.0, 29.0, "01.04.2026"), (25.0, 31.0, "Leistungen, Ambulante ärztliche Leistungen, Arzneimittel,"),
+        (25.0, 33.0, "Hilfsmittel"))]
     s = neue_seite()
-    s += [(6.77, 18.54, "Leistungsauskunft der DAK-Gesundheit"),
-          (6.77, 20.93, "In dieser Übersicht finden Sie Daten, die über Ihre Gesundheitskarte abgerechnet wurden.")]
+    s += [(6.77, 18.54, "Leistungsauskunft der DAK-Gesundheit", None),
+          (6.77, 20.93, "In dieser Übersicht finden Sie Daten, die über Ihre Gesundheitskarte abgerechnet wurden.", None)]
+    zusatz = {"erbringer": "(Name, Anschrift)", "verordner": "(Name, Nummern)", "diagnose": "(ICD-10-GM)",
+              "arzneimittel": "(PZN, Anzahl)", "leistung": "(Hilfsmittelnummer)"}
+    gruppe = 0
     for titel, spalten, saetze in SECTIONEN:
         s = neue_seite()
-        s.append((6.77, 18.70, titel))
-        for _feld, x, kopf in spalten:
-            s.append((x + 0.03, 24.58, kopf))
-        y = 28.98
+        s.append((6.77, 18.70, titel, None))
+        gruppe += 1
+        for i, (feld, x, beschriftung) in enumerate(spalten):
+            if kopf == "versetzt" and i == 0:
+                s.append((x + 0.03, 24.58 + 0.965, beschriftung, f"k{gruppe}"))
+                continue
+            s.append((x + 0.03, 24.58, beschriftung, f"k{gruppe}"))
+            if kopf == "versetzt" and feld in zusatz:
+                s.append((x + 0.03, 24.58 + 1.93, zusatz[feld], f"k{gruppe}"))
+        if kopf == "versetzt":
+            s.append((92.0, 24.58, "Stand 2026", f"k{gruppe}"))
+        y = 28.98 + (0.6 if kopf == "versetzt" else 0.0)
         for satz in saetze:
             n = max(len(satz.get(f, [])) for f, _x, _k in spalten)
             if y + n * 1.93 > 88:
                 s = neue_seite()
                 y = 18.0
+            gruppe += 1
             for feld, x, _k in spalten:
                 for i, zeile in enumerate(satz.get(feld, [])):
-                    s.append((x, y + i * 1.93, zeile))
+                    s.append((x, y + i * 1.93, zeile, f"s{gruppe}"))
             y += n * 1.93 + 2.3
     for nr, s in enumerate(seiten, 1):
-        s.append((6.77, 92.26, "Leistungsauskunft für Muster, Max; Versichertennummer: X123456789 Datum: 01.04.2026"))
-        s.append((88.93, 92.23, f"Seite {nr}/{len(seiten)}"))
-        reihe = sorted(s, key=(lambda e: (e[1], e[0])) if stil == "zeilen" else (lambda e: (round(e[0]), e[1])))
-        to = c.beginText(0, 0)
-        to.setFont("Helvetica", 8)
-        lx = ly = 0.0
-        for xp, yp, t in reihe:
-            nx, ny = xp / 100 * breite, hoehe - yp / 100 * hoehe
-            to.moveCursor(nx - lx, ly - ny)
-            to.textOut(t)
-            lx, ly = nx, ny
-        c.drawText(to)
+        s.append((6.77, 92.26, "Leistungsauskunft für Muster, Max; Versichertennummer: X123456789 Datum: 01.04.2026",
+                  None))
+        s.append((88.93, 92.23, f"Seite {nr}/{len(seiten)}", None))
+        if stil == "formulare":
+            direkt = [e for e in s if e[3] is None]
+            gruppen: dict[str, list[tuple[float, float, str, str | None]]] = {}
+            for e in s:
+                if e[3] is not None:
+                    gruppen.setdefault(e[3], []).append(e)
+            _text_schreiben(c, direkt, breite, hoehe, "spalten")
+            for name, eintraege in gruppen.items():
+                # Formular mit eigenem Ursprung oben links am Datensatz – Inhalte relativ dazu
+                ox = min(e[0] for e in eintraege) / 100 * breite
+                oy = hoehe - min(e[1] for e in eintraege) / 100 * hoehe
+                formname = f"F{nr}_{name}"
+                c.beginForm(formname)
+                for xp, yp, t, _g in sorted(eintraege, key=lambda e: (e[1], e[0])):
+                    to = c.beginText(xp / 100 * breite - ox, hoehe - yp / 100 * hoehe - oy)  # je Zelle ein Textblock
+                    to.setFont("Helvetica", 8)
+                    to.textOut(t)
+                    c.drawText(to)
+                c.endForm()
+                c.saveState()
+                c.translate(ox, oy)
+                c.doForm(formname)
+                c.restoreState()
+        else:
+            _text_schreiben(c, s, breite, hoehe, stil)
         c.showPage()
     c.save()
     return puffer.getvalue()
+
+
+def _text_schreiben(c, eintraege, breite: float, hoehe: float, stil: str) -> None:
+    reihe = sorted(eintraege, key=(lambda e: (e[1], e[0])) if stil == "zeilen" else (lambda e: (round(e[0]), e[1])))
+    to = c.beginText(0, 0)
+    to.setFont("Helvetica", 8)
+    lx = ly = 0.0
+    for xp, yp, t, _g in reihe:
+        nx, ny = xp / 100 * breite, hoehe - yp / 100 * hoehe
+        to.moveCursor(nx - lx, ly - ny)
+        to.textOut(t)
+        lx, ly = nx, ny
+    c.drawText(to)
 
 
 PATIENTENQUITTUNG = """Gesetzliche Krankenversicherung

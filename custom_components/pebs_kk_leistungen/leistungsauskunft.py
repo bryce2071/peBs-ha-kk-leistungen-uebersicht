@@ -17,6 +17,7 @@ Namen und Diagnosetexte weniger sicher (Zeilen bekommen „unsicher“).
 from __future__ import annotations
 
 import re
+from collections import Counter
 from typing import Any
 
 from . import pdf_lesen, zellen
@@ -38,8 +39,9 @@ SPALTEN: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"^verordnet am", re.IGNORECASE), "verordnet"),
     (re.compile(r"^verordnet von", re.IGNORECASE), "verordner"),
     (re.compile(r"^Abgabedatum", re.IGNORECASE), "abgabe"),
+    (re.compile(r"^Verordnungsdatum", re.IGNORECASE), "verordnet"),
     (re.compile(r"^Leistungsdatum", re.IGNORECASE), "zeitraum"),
-    (re.compile(r"^Zeitraum", re.IGNORECASE), "zeitraum"),
+    (re.compile(r"^(?:Leistungs|Behandlungs)?zeitraum", re.IGNORECASE), "zeitraum"),
     (re.compile(r"^(Datum|Behandlungsdatum)$", re.IGNORECASE), "zeitraum"),
     (re.compile(r"^(Einrichtung|Leistungserbringer|Lieferant)", re.IGNORECASE), "erbringer"),
     (re.compile(r"Diagnose", re.IGNORECASE), "diagnose"),
@@ -48,6 +50,11 @@ SPALTEN: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"Behandlung|Leistung", re.IGNORECASE), "behandlung"),
 ]
 ERSTE_SPALTE = {"zeitraum", "verordnet"}
+ZWEITE_SPALTE = {"erbringer", "verordner"}
+_VERORDNUNG_BEREICHE = ("arznei", "hilfsmittel", "heilmittel")
+_ERSTE_BESCHRIFTUNG = re.compile(r"^(?:verordnet(?!\s+von)|(?:Leistungs|Behandlungs)?zeitraum|Datum|Zeit-)",
+                                 re.IGNORECASE)
+_ALLGEMEINE_WOERTER = {"am", "von", "bis", "verordnet", "zeitraum", "datum"}
 _FUSS = re.compile(r"^Leistungsauskunft für |\bSeite \d+\s*/\s*\d+\b")
 _DATUM_ANFANG = re.compile(r"^\d{1,2}\.\d{1,2}\.\d{4}")
 
@@ -124,11 +131,15 @@ def aus_seiten(seiten: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict
             if neu:
                 bereich, bereich_name, spalten, aktuell = neu, text, None, None
                 continue
-            kopf = _spaltenkopf(zeile["teile"])
+            kopf = _spaltenkopf(zeile["teile"], bereich)
             if kopf:
                 if bereich is None:
                     bereich, bereich_name = "sonstige", "Sonstige Leistungen"
-                spalten, aktuell = kopf, None
+                if kopf[0][0] == 0.0 and kopf[0][1] not in {f for _x, f in kopf[1:]}:
+                    stat["kopf_ergaenzt"] = stat.get("kopf_ergaenzt", 0) + 1
+                stat["koepfe"] = stat.get("koepfe", 0) + 1
+                # die erste Spalte reicht bis zum linken Rand (Daten stehen manchmal etwas links vom Spaltenkopf)
+                spalten, aktuell = [(0.0, kopf[0][1])] + kopf[1:], None
                 continue
             if len(zeile["teile"]) == 1 and len(_alle_felder(text)) >= 3:
                 stat["zusammengezogen"] += 1  # Spalten in einem Stück – Positionen helfen hier nicht
@@ -179,51 +190,133 @@ def _gruppen(teile: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return gruppen
 
 
-def _kopf_aus(teile: list[dict[str, Any]]) -> list[tuple[float, str]] | None:
+def _kopf_aus(teile: list[dict[str, Any]], bereich: str | None = None,
+              locker: bool = False) -> list[tuple[float, str]] | None:
+    """Spaltenköpfe aus den Stücken einer Zeile.
+
+    Streng: alle Stücke sind Beschriftungen, die erste gehört zur ersten Spalte (Zeitraum, verordnet am).
+    Locker (erst nach einem Bereichstitel): die Beschriftung der ersten Spalte darf fehlen – sie steht in manchen
+    Ausgaben etwas höher oder tiefer als die übrigen – und hinter der letzten Beschriftung dürfen weitere Stücke
+    auf gleicher Höhe stehen. Die fehlende erste Spalte beginnt dann am linken Rand.
+    """
     if len(teile) < 2:
         return None
     felder: list[tuple[float, str]] = []
-    for t in teile:
+    davor: dict[str, Any] | None = None
+    for i, t in enumerate(teile):
         f = _feld(t["t"])
+        if locker and f and len(t["t"]) > 45:
+            return None  # lange Stücke sind Zellinhalte, keine Beschriftung
         if f is None:
-            return None
+            if not locker:
+                return None
+            if not felder:
+                # vor der ersten bekannten Beschriftung: höchstens eine eigene Beschriftung der ersten Spalte
+                if davor is not None or re.search(r"\d", t["t"]) or len(t["t"]) > 30:
+                    return None
+                davor = t
+                continue
+            if any(_feld(u["t"]) for u in teile[i + 1:]):
+                return None  # Fremdes zwischen den Beschriftungen: keine Kopfzeile
+            break
         if felder and felder[-1][1] == f and f not in ("behandlung",):
             continue
         felder.append((t["x"], f))
-    if len(felder) < 2 or felder[0][1] not in ERSTE_SPALTE:
+    if len(felder) < 2:
         return None
-    return felder
+    namen = [f for _x, f in felder]
+    if namen[0] in ERSTE_SPALTE:
+        return None if davor is not None else felder
+    ohne_behandlung = [f for f in namen if f != "behandlung"]
+    if not locker or namen[0] not in ZWEITE_SPALTE or len(set(ohne_behandlung)) < len(ohne_behandlung):
+        return None
+    erste = "verordnet" if namen[0] == "verordner" or bereich in _VERORDNUNG_BEREICHE else "zeitraum"
+    if erste in namen:
+        return None
+    return [(davor["x"] if davor else 0.0, erste)] + felder
 
 
-def _spaltenkopf(teile: list[dict[str, Any]]) -> list[tuple[float, str]] | None:
+def _spaltenkopf(teile: list[dict[str, Any]], bereich: str | None = None) -> list[tuple[float, str]] | None:
     """Spaltenköpfe einer Tabelle; auch wenn eine Beschriftung in mehreren Stücken steht."""
-    return _kopf_aus(teile) or (_kopf_aus(_gruppen(teile)) if len(teile) <= 40 else None)
+    for locker in (False, True):
+        if locker and bereich is None:
+            break
+        kopf = _kopf_aus(teile, bereich, locker) or (
+            _kopf_aus(_gruppen(teile), bereich, locker) if len(teile) <= 40 else None)
+        if kopf:
+            return kopf
+    return None
+
+
+def _kennung(t: dict[str, Any]) -> str:
+    """Art eines Textstücks ohne seinen Inhalt: Spaltenbeschriftung, allgemeines Wort oder nur Länge."""
+    text = t["t"]
+    f = _feld(text)
+    if f:
+        return f
+    if text.lower() in _ALLGEMEINE_WOERTER:
+        return "~" + text.lower()
+    if _ERSTE_BESCHRIFTUNG.match(text) and len(text) <= 20:
+        return "~erste"
+    zeichen = "?" + str(len(text))
+    if re.search(r"\d{1,2}\.\d{1,2}\.\d{4}", text):
+        zeichen += "d"
+    elif any(c.isdigit() for c in text):
+        zeichen += "z"
+    return zeichen
 
 
 def positionen_info(seiten: list[dict[str, Any]]) -> dict[str, Any]:
-    """Aufbau der PDF in Zahlen (ohne Inhalte) – um zu sehen, warum das Lesen über Positionen nicht klappt."""
+    """Aufbau der PDF in Zahlen (ohne Inhalte) – um zu sehen, warum das Lesen über Positionen nicht klappt.
+
+    Textstücke erscheinen nur als Spaltenbeschriftung („erbringer“), als allgemeines Wort („~am“) oder als Länge
+    mit Kennzeichen für Ziffern („?12z“) bzw. ein Datum („?10d“) – nie mit ihrem Text.
+    """
     teile = [t for s in seiten for t in s["teile"]]
     n = len(teile)
     laengen = sorted(len(t["t"]) for t in teile)
     info: dict[str, Any] = {
+        "pypdf": pdf_lesen.pypdf_version(),
         "seiten": len(seiten), "teile": n, "zeichen_median": laengen[n // 2] if n else 0,
         "einzelzeichen_anteil": round(sum(1 for x in laengen if x <= 1) / n, 2) if n else 0,
         "formate": sorted({f"{round(s['breite'])}x{round(s['hoehe'])}" for s in seiten})[:3],
-        "titel_einzeln": 0, "titel_in_mehreren_stuecken": 0, "kopf_erkannt": 0, "kopf_teilweise": [],
+        "formulare": sum(s.get("formulare", 0) for s in seiten),
+        "doppelt_verworfen": sum(s.get("doppelt", 0) for s in seiten),
+        "mehrzeilig": sum(s.get("mehrzeilig", 0) for s in seiten),
+        "titel_einzeln": 0, "titel_in_mehreren_stuecken": 0, "kopf_erkannt": 0, "kopf_ergaenzt": 0,
+        "kopf_teilweise": [], "umgebung": [],
     }
+    bereich: str | None = None
     for s in seiten:
-        for z in pdf_lesen.zeilen(s["teile"]):
-            if bereich_titel(z["text"]):
+        liste = pdf_lesen.zeilen(s["teile"])
+        hoehen = sorted(t["h"] for t in s["teile"] if t.get("h"))
+        mh = hoehen[len(hoehen) // 2] if hoehen else 9.0
+        for i, z in enumerate(liste):
+            titel = bereich_titel(z["text"])
+            if titel:
                 info["titel_einzeln" if len(z["teile"]) == 1 else "titel_in_mehreren_stuecken"] += 1
-            if _spaltenkopf(z["teile"]):
-                info["kopf_erkannt"] += 1
+                if len(z["teile"]) == 1:
+                    bereich = titel
                 continue
             felder = [_feld(t["t"]) for t in z["teile"]]
-            if sum(1 for f in felder if f) >= 2 and len(info["kopf_teilweise"]) < 6 and len(z["teile"]) <= 20:
-                info["kopf_teilweise"].append({
-                    "seite": s["nr"], "stuecke": len(z["teile"]),
-                    "felder": [f or ("?" + str(len(t["t"])) + ("z" if any(c.isdigit() for c in t["t"]) else ""))
-                               for f, t in zip(felder, z["teile"])]})
+            if sum(1 for f in felder if f) < 2:
+                continue
+            kopf = _spaltenkopf(z["teile"], bereich)
+            if kopf:
+                streng = _spaltenkopf(z["teile"], None)
+                info["kopf_erkannt" if streng else "kopf_ergaenzt"] += 1
+            elif len(info["kopf_teilweise"]) < 6 and len(z["teile"]) <= 20:
+                info["kopf_teilweise"].append({"seite": s["nr"], "stuecke": len(z["teile"]),
+                                               "felder": [_kennung(t) for t in z["teile"]]})
+            if s["nr"] > 1 and len(info["umgebung"]) < 3 and (not kopf or not _spaltenkopf(z["teile"], None)):
+                nachbarn = []
+                for j in range(max(0, i - 3), min(len(liste), i + 4)):
+                    dy = liste[j]["y"] - z["y"]
+                    if abs(dy) > mh * 4:
+                        continue
+                    nachbarn.append({"dy": round(dy, 1), "stuecke": [
+                        [round(t["x"]), _kennung(t), round(t.get("h") or 0, 1)] for t in liste[j]["teile"][:14]]})
+                info["umgebung"].append({"seite": s["nr"], "hoehe_median": round(mh, 1), "zeilen": nachbarn})
     return info
 
 
@@ -235,6 +328,37 @@ def _spalte_fuer(spalten: list[tuple[float, str]], x: float) -> str | None:
         else:
             break
     return feld
+
+
+def abgleich(pos: list[dict[str, Any]], txt: list[dict[str, Any]]) -> dict[str, Any]:
+    """Ergebnis über Positionen mit dem Textweg vergleichen (nur Zahlen).
+
+    Der Textweg trennt Datensätze zuverlässig am Datum. Stimmen die Daten (Bereich + Datum) beider Wege kaum
+    überein, sind die Positionen in dieser PDF verschoben – dann ist der Textweg die bessere Wahl. Zusätzlich wird
+    verglichen, ob dieselben Diagnose-Codes und PZN bei denselben Datensätzen landen.
+    """
+    a = Counter((z["bereich"], z.get("datum")) for z in pos)
+    b = Counter((z["bereich"], z.get("datum")) for z in txt)
+    gemeinsam = sum((a & b).values())
+    praezision = gemeinsam / len(pos) if pos else 0.0
+    abdeckung = gemeinsam / len(txt) if txt else 1.0
+
+    def codes(zeilen: list[dict[str, Any]]) -> dict[tuple[str, str], set[str]]:
+        aus: dict[tuple[str, str], set[str]] = {}
+        for z in zeilen:
+            schl = (z["bereich"], z.get("datum") or "")
+            menge = aus.setdefault(schl, set())
+            menge.update(d.get("icd") for d in z.get("diagnosen") or [] if d.get("icd"))
+            menge.update(m.get("pzn") for m in z.get("arzneimittel") or [] if m.get("pzn"))
+        return aus
+
+    cp, ct = codes(pos), codes(txt)
+    vergleich = [(cp[k], ct[k]) for k in cp.keys() & ct.keys() if cp[k] or ct[k]]
+    codes_gleich = sum(1 for x, y in vergleich if x == y)
+    return {"positionen": len(pos), "text": len(txt), "gemeinsam": gemeinsam,
+            "praezision": round(praezision, 2), "abdeckung": round(abdeckung, 2),
+            "codes_verglichen": len(vergleich), "codes_gleich": codes_gleich,
+            "passt": not txt or (praezision >= 0.8 and abdeckung >= 0.6)}
 
 
 # ---------------------------------------------------------------- Datensatz → Leistung

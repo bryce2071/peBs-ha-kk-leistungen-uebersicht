@@ -16,6 +16,15 @@ _LOGGER = logging.getLogger(__name__)
 MAX_SEITEN = 250
 
 
+def pypdf_version() -> str:
+    try:
+        import pypdf  # noqa: PLC0415
+
+        return str(getattr(pypdf, "__version__", "?"))
+    except Exception:  # noqa: BLE001
+        return "fehlt"
+
+
 def ist_pdf(daten: bytes | None) -> bool:
     return bool(daten) and daten[:1024].lstrip().startswith(b"%PDF")
 
@@ -49,6 +58,141 @@ def text(daten: bytes, max_seiten: int = MAX_SEITEN) -> str:
     return "\n".join(teile)
 
 
+EINHEIT = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+NBSP = " "
+
+
+def _mal(a: list[float], b: list[float]) -> list[float]:
+    """Zwei PDF-Matrizen [a b c d e f] verketten (erst a, dann b)."""
+    return [a[0] * b[0] + a[1] * b[2], a[0] * b[1] + a[1] * b[3],
+            a[2] * b[0] + a[3] * b[2], a[2] * b[1] + a[3] * b[3],
+            a[4] * b[0] + a[5] * b[2] + b[4], a[4] * b[1] + a[5] * b[3] + b[5]]
+
+
+def _matrix(wert: Any) -> list[float]:
+    try:
+        m = [float(v) for v in wert]
+    except (TypeError, ValueError):
+        return list(EINHEIT)
+    return m if len(m) == 6 else list(EINHEIT)
+
+
+def _ressourcen(objekt: Any) -> Any:
+    """/Resources einer Seite (auch vom Seitenbaum geerbt)."""
+    o, tiefe = objekt, 0
+    while o is not None and tiefe < 30:
+        try:
+            res = o.get("/Resources")
+            if res is not None:
+                return res.get_object()
+            o = o.get("/Parent")
+            o = o.get_object() if o is not None else None
+        except Exception:  # noqa: BLE001
+            return None
+        tiefe += 1
+    return None
+
+
+def _xobjekt(ressourcen: Any, name: Any) -> Any:
+    try:
+        return ressourcen.get_object()["/XObject"].get_object()[name].get_object()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _ohne_leer(text: str) -> str:
+    return re.sub(r"\s+", "", text or "")
+
+
+class _Besucher:
+    """Sammelt die Textstücke einer Seite mit ihrer Position auf der Seite.
+
+    pypdf liest Text in Formularen (Form-XObjects) mit Positionen relativ zum Formular und meldet danach den ganzen
+    Formulartext noch einmal an der Stelle davor. Hier werden die Stücke aus dem Formular mit dessen Lage auf der
+    Seite umgerechnet und die doppelte Meldung verworfen.
+    """
+
+    def __init__(self, seite: Any, hoehe: float, x0: float, y0: float) -> None:
+        self.seite_res = _ressourcen(seite)
+        self.hoehe, self.x0, self.y0 = hoehe, x0, y0
+        self.teile: list[dict[str, Any]] = []
+        self.stapel: list[dict[str, Any]] = []
+        self.formulare = 0
+        self.doppelt = 0
+        self.mehrzeilig = 0
+
+    def _besitzer(self) -> dict[str, Any] | None:
+        """Formular, dessen Inhalt gerade gelesen wird (None: die Seite selbst)."""
+        for rahmen in reversed(self.stapel):
+            if rahmen["form"] and rahmen["innen"]:
+                return rahmen
+        return None
+
+    def vorher(self, op: bytes, operanden: Any, cm: list[float], _tm: list[float]) -> None:
+        if self.stapel and self.stapel[-1]["form"]:
+            self.stapel[-1]["innen"] = True
+        if op != b"Do":
+            return
+        besitzer = self._besitzer()
+        res = besitzer["res"] if besitzer else self.seite_res
+        xo = _xobjekt(res, operanden[0]) if operanden else None
+        if xo is None or xo.get("/Subtype") != "/Form":
+            self.stapel.append({"form": False})
+            return
+        basis = besitzer["matrix"] if besitzer else EINHEIT
+        matrix = _mal(_matrix(xo.get("/Matrix", EINHEIT)), _mal(_matrix(cm), basis))
+        try:
+            eigene = xo.get("/Resources")
+            eigene = eigene.get_object() if eigene is not None else None
+        except Exception:  # noqa: BLE001
+            eigene = None
+        self.formulare += 1
+        self.stapel.append({"form": True, "innen": False, "matrix": matrix, "res": eigene or res, "puffer": []})
+
+    def nachher(self, op: bytes, _operanden: Any, _cm: list[float], _tm: list[float]) -> None:
+        if op != b"Do" or not self.stapel:
+            return
+        rahmen = self.stapel.pop()
+        if not rahmen["form"]:
+            return
+        puffer = rahmen["puffer"]
+        doppelt = None
+        if puffer and _ohne_leer(puffer[-1][0]) == _ohne_leer("".join(p[0] for p in puffer[:-1])):
+            doppelt = puffer.pop()
+            if doppelt[0].strip():
+                self.doppelt += 1
+        for t, cm, tm, groesse, nur_vergleich in puffer:
+            if not nur_vergleich:
+                self._aufnehmen(t, _mal(_matrix(cm), rahmen["matrix"]), tm, groesse)
+        besitzer = self._besitzer()
+        if besitzer is not None and doppelt is not None:
+            # steht auch in der Ausgabe des äußeren Formulars – nur für dessen Vergleich merken
+            besitzer["puffer"].append((doppelt[0], doppelt[1], doppelt[2], doppelt[3], True))
+
+    def text(self, t: str, cm: list[float], tm: list[float], _schrift: Any, groesse: float) -> None:
+        besitzer = self._besitzer()
+        if besitzer is not None:
+            besitzer["puffer"].append((t or "", list(cm), list(tm), groesse, False))
+            return
+        self._aufnehmen(t, cm, tm, groesse)
+
+    def _aufnehmen(self, t: str, cm: list[float], tm: list[float], groesse: float) -> None:
+        if not t or not t.strip():
+            return
+        m = _mal(_matrix(tm), _matrix(cm))  # Position und senkrechte Skalierung auf der Seite
+        h = abs(float(groesse or 0)) * (math.hypot(m[2], m[3]) or 1.0)
+        if h <= 0:
+            h = 9.0
+        stuecke = t.split("\n")
+        if sum(1 for s in stuecke if s.strip()) > 1:
+            self.mehrzeilig += 1
+        for i, stueck in enumerate(stuecke):
+            if stueck.strip():
+                self.teile.append({"x": round(m[4] - self.x0, 2),
+                                   "y": round(self.hoehe - (m[5] - self.y0) + i * h * 1.2, 2),
+                                   "t": re.sub(r"\s+", " ", stueck.replace(NBSP, " ")).strip(), "h": round(h, 2)})
+
+
 def seiten(daten: bytes, max_seiten: int = MAX_SEITEN) -> list[dict[str, Any]]:
     """Je Seite Breite, Höhe und Textstücke {x, y (von oben), t, h}, sortiert nach Zeile und Spalte."""
     leser = _leser(daten)
@@ -61,32 +205,16 @@ def seiten(daten: bytes, max_seiten: int = MAX_SEITEN) -> list[dict[str, Any]]:
             _LOGGER.debug("Drehung von Seite %s nicht übernommen: %s", nr, err)
         box = seite.mediabox
         breite, hoehe = float(box.width), float(box.height)
-        x0, y0 = float(box.left), float(box.bottom)
-        teile: list[dict[str, Any]] = []
-
-        def besucher(t: str, cm: list[float], tm: list[float], _schrift: Any, groesse: float) -> None:
-            if not t or not t.strip():
-                return
-            # Gesamtmatrix tm × cm: Position und senkrechte Skalierung
-            e = tm[4] * cm[0] + tm[5] * cm[2] + cm[4]
-            f = tm[4] * cm[1] + tm[5] * cm[3] + cm[5]
-            c = tm[2] * cm[0] + tm[3] * cm[2]
-            d = tm[2] * cm[1] + tm[3] * cm[3]
-            h = abs(float(groesse or 0)) * (math.hypot(c, d) or 1.0)
-            if h <= 0:
-                h = 9.0
-            for i, stueck in enumerate(t.split("\n")):
-                if stueck.strip():
-                    teile.append({"x": round(e - x0, 2), "y": round(hoehe - (f - y0) + i * h * 1.2, 2),
-                                  "t": re.sub(r"\s+", " ", stueck.replace(" ", " ")).strip(),
-                                  "h": round(h, 2)})
-
+        b = _Besucher(seite, hoehe, float(box.left), float(box.bottom))
         try:
-            seite.extract_text(visitor_text=besucher)
+            seite.extract_text(visitor_text=b.text, visitor_operand_before=b.vorher, visitor_operand_after=b.nachher)
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Positionen von Seite %s nicht lesbar: %s", nr, err)
-        teile.sort(key=lambda s: (s["y"], s["x"]))
-        aus.append({"nr": nr, "breite": breite, "hoehe": hoehe, "teile": teile})
+        while b.stapel:  # nicht abgeschlossene Formulare (Lesefehler): Gesammeltes trotzdem übernehmen
+            b.nachher(b"Do", None, EINHEIT, EINHEIT)
+        b.teile.sort(key=lambda s: (s["y"], s["x"]))
+        aus.append({"nr": nr, "breite": breite, "hoehe": hoehe, "teile": b.teile,
+                    "formulare": b.formulare, "doppelt": b.doppelt, "mehrzeilig": b.mehrzeilig})
     return aus
 
 
