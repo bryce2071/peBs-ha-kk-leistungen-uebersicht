@@ -194,7 +194,7 @@ class PersonBasis(Basis):
         self.entity_id = f"sensor.pebs_kk_{slugify(anzeige) or person}_{self._feld}"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, f"{k.entry.entry_id}__{person}")}, name=f"{NAME} – {anzeige}",
-            manufacturer="peBs", model="Person", via_device=(DOMAIN, k.entry.entry_id))
+            manufacturer="peBs", model="Person")
 
     @property
     def p(self) -> dict[str, Any]:

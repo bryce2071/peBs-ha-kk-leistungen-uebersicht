@@ -165,18 +165,66 @@ def _alle_felder(text: str) -> list[str]:
     return [f for m, f in SPALTEN if m.search(text)]
 
 
-def _spaltenkopf(teile: list[dict[str, Any]]) -> list[tuple[float, str]] | None:
+def _gruppen(teile: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Dicht beieinanderliegende Textstücke einer Zeile zu einer Beschriftung verbinden („verordnet“ + „am“)."""
+    gruppen: list[dict[str, Any]] = []
+    for t in sorted(teile, key=lambda t: t["x"]):
+        h = t.get("h") or 8.0
+        breite = len(t["t"]) * h * 0.5
+        if gruppen and t["x"] - gruppen[-1]["ende"] < max(h, 6.0) * 1.2:
+            gruppen[-1]["t"] += " " + t["t"]
+            gruppen[-1]["ende"] = t["x"] + breite
+            continue
+        gruppen.append({"x": t["x"], "t": t["t"], "ende": t["x"] + breite, "h": h})
+    return gruppen
+
+
+def _kopf_aus(teile: list[dict[str, Any]]) -> list[tuple[float, str]] | None:
     if len(teile) < 2:
         return None
-    felder = []
+    felder: list[tuple[float, str]] = []
     for t in teile:
         f = _feld(t["t"])
         if f is None:
             return None
+        if felder and felder[-1][1] == f and f not in ("behandlung",):
+            continue
         felder.append((t["x"], f))
-    if felder[0][1] not in ERSTE_SPALTE:
+    if len(felder) < 2 or felder[0][1] not in ERSTE_SPALTE:
         return None
     return felder
+
+
+def _spaltenkopf(teile: list[dict[str, Any]]) -> list[tuple[float, str]] | None:
+    """Spaltenköpfe einer Tabelle; auch wenn eine Beschriftung in mehreren Stücken steht."""
+    return _kopf_aus(teile) or (_kopf_aus(_gruppen(teile)) if len(teile) <= 40 else None)
+
+
+def positionen_info(seiten: list[dict[str, Any]]) -> dict[str, Any]:
+    """Aufbau der PDF in Zahlen (ohne Inhalte) – um zu sehen, warum das Lesen über Positionen nicht klappt."""
+    teile = [t for s in seiten for t in s["teile"]]
+    n = len(teile)
+    laengen = sorted(len(t["t"]) for t in teile)
+    info: dict[str, Any] = {
+        "seiten": len(seiten), "teile": n, "zeichen_median": laengen[n // 2] if n else 0,
+        "einzelzeichen_anteil": round(sum(1 for x in laengen if x <= 1) / n, 2) if n else 0,
+        "formate": sorted({f"{round(s['breite'])}x{round(s['hoehe'])}" for s in seiten})[:3],
+        "titel_einzeln": 0, "titel_in_mehreren_stuecken": 0, "kopf_erkannt": 0, "kopf_teilweise": [],
+    }
+    for s in seiten:
+        for z in pdf_lesen.zeilen(s["teile"]):
+            if bereich_titel(z["text"]):
+                info["titel_einzeln" if len(z["teile"]) == 1 else "titel_in_mehreren_stuecken"] += 1
+            if _spaltenkopf(z["teile"]):
+                info["kopf_erkannt"] += 1
+                continue
+            felder = [_feld(t["t"]) for t in z["teile"]]
+            if sum(1 for f in felder if f) >= 2 and len(info["kopf_teilweise"]) < 6 and len(z["teile"]) <= 20:
+                info["kopf_teilweise"].append({
+                    "seite": s["nr"], "stuecke": len(z["teile"]),
+                    "felder": [f or ("?" + str(len(t["t"])) + ("z" if any(c.isdigit() for c in t["t"]) else ""))
+                               for f, t in zip(felder, z["teile"])]})
+    return info
 
 
 def _spalte_fuer(spalten: list[tuple[float, str]], x: float) -> str | None:

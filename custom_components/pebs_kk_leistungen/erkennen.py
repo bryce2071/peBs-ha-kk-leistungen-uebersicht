@@ -49,12 +49,17 @@ def lesen(pdf: bytes | None, text: str | None, meta: dict[str, Any], heute: str)
         ergebnis["art"] = "leistungsauskunft"
         ergebnis["kopf"] = leistungsauskunft.kopf_lesen(voll)
         zeilen, stat = [], {}
+        info = None
         if seiten:
             zeilen, stat = leistungsauskunft.aus_seiten(seiten)
             if stat.get("zusammengezogen", 0) > 3 and len(zeilen) < 3:
                 zeilen = []
+            if not zeilen:
+                info = leistungsauskunft.positionen_info(seiten)
         if not zeilen:
             zeilen, stat = leistungsauskunft.aus_text(text if (text or "").strip() else voll)
+            if info:
+                stat["positionen_info"] = info
             if zeilen:
                 hinweise.append("Spalten ohne Positionen gelesen – Namen und Diagnosetexte können ungenau sein.")
         ergebnis["zeilen"], ergebnis["statistik"] = zeilen, stat
@@ -121,4 +126,5 @@ def statistik_ohne_inhalt(ergebnis: dict[str, Any]) -> dict[str, Any]:
             "felder": dict(sorted(mit.items())), "unsicher": sum(1 for z in zeilen if z.get("unsicher")),
             "krankmeldungen": len(ergebnis.get("krankmeldungen") or []), "hinweise": ergebnis.get("hinweise") or [],
             "datenstand": (ergebnis.get("kopf") or {}).get("datenstand"),
+            "positionen_info": (ergebnis.get("statistik") or {}).get("positionen_info"),
             "zeitraum": (ergebnis.get("kopf") or {}).get("zeitraum")}

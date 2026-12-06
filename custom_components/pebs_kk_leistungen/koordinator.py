@@ -81,7 +81,9 @@ class KKLeistungen:
         self.status: dict[str, Any] = {"zustand": "startet", "letzter_lauf": None, "letzter_abruf": None,
                                        "meldungen": [], "quellen": {}}
         self.ordner = hass.config.path(ORDNER)
-        self._sperre = asyncio.Lock()
+        self._rechnen_sperre = asyncio.Lock()  # Auswerten (kurz)
+        self._holen_sperre = asyncio.Lock()  # Paperless, Synology Drive, Mails (kann dauern)
+        self._ordner_sperre = asyncio.Lock()  # hochgeladene Dateien
         self._abmelden: list[Any] = []
 
     # ------------------------------------------------------------------ Grundlagen
@@ -124,7 +126,9 @@ class KKLeistungen:
 
     async def async_start(self) -> None:
         await self.hass.async_add_executor_job(quellen.ordner_liste, self.ordner)
-        await self.async_aktualisieren("Start", holen=False)
+        # Erste Auswertung im Hintergrund – der Start von Home Assistant wartet nicht darauf
+        self.entry.async_create_background_task(self.hass, self.async_aktualisieren("Start", holen=False),
+                                                name=f"{DOMAIN}_start")
         verzoegerung = START_VERZOEGERUNG_S if self.daten["dokumente"] else 15  # erster Start: gleich suchen
         self._abmelden.append(async_call_later(self.hass, verzoegerung, self._zeitplan))
         stunden = max(1, int(self.opt.get(CONF_INTERVALL) or 24))
@@ -143,22 +147,34 @@ class KKLeistungen:
 
     async def async_aktualisieren(self, grund: str, holen: bool = True, nur_ordner: bool = False
                                   ) -> dict[str, Any]:
-        async with self._sperre:
-            meldungen: list[str] = []
-            if holen or nur_ordner:
+        """Quellen durchsuchen (holen) bzw. nur den Ordner lesen, danach auswerten.
+
+        Das Durchsuchen der Quellen kann Minuten dauern; eigene Eingaben werten trotzdem sofort aus.
+        """
+        meldungen: list[str] = []
+        if holen:
+            if self._holen_sperre.locked():
+                return {"status": "läuft", "meldungen": ["Die Quellen werden gerade durchsucht."]}
+            async with self._holen_sperre:
                 self.status["zustand"] = "holt"
                 async_dispatcher_send(self.hass, SIGNAL_NEU)
+                async with self._ordner_sperre:
+                    await self._ordner(meldungen)
+                for schritt in (self._paperless, self._drive, self._mails):
+                    try:
+                        await schritt(meldungen)
+                    except Exception as err:  # noqa: BLE001 – eine Quelle soll die anderen nicht stoppen
+                        _LOGGER.exception("Quelle fehlgeschlagen")
+                        meldungen.append(f"{schritt.__name__.strip('_')}: {err}")
+                self.status["letzter_abruf"] = dt_util.now().isoformat(timespec="seconds")
+                self.status["meldungen_abruf"] = list(meldungen)
+        elif nur_ordner:
+            async with self._ordner_sperre:
                 await self._ordner(meldungen)
-                if holen:
-                    for schritt in (self._paperless, self._drive, self._mails):
-                        try:
-                            await schritt(meldungen)
-                        except Exception as err:  # noqa: BLE001 – eine Quelle soll die anderen nicht stoppen
-                            _LOGGER.exception("Quelle fehlgeschlagen")
-                            meldungen.append(f"{schritt.__name__.strip('_')}: {err}")
-                    self.status["letzter_abruf"] = dt_util.now().isoformat(timespec="seconds")
-            else:
-                meldungen = list(self.status.get("meldungen") or [])
+            meldungen += list(self.status.get("meldungen_abruf") or [])
+        else:
+            meldungen = list(self.status.get("meldungen_abruf") or [])
+        async with self._rechnen_sperre:
             try:
                 await self._berechnen()
                 if await self._ki_recherche(meldungen):
@@ -169,7 +185,8 @@ class KKLeistungen:
                 self.status.update({"zustand": "fehler", "meldungen": meldungen})
                 async_dispatcher_send(self.hass, SIGNAL_NEU)
                 return {"status": "fehler", "meldungen": meldungen}
-            self.status.update({"zustand": "ok", "letzter_lauf": dt_util.now().isoformat(timespec="seconds"),
+            zustand = "holt" if self._holen_sperre.locked() and not holen else "ok"
+            self.status.update({"zustand": zustand, "letzter_lauf": dt_util.now().isoformat(timespec="seconds"),
                                 "grund": grund, "meldungen": meldungen})
             self.ergebnis["status"] = dict(self.status)
             await self.async_speichern()
@@ -199,8 +216,7 @@ class KKLeistungen:
             self.daten["dokumente"][schluessel] = rec
             return rec
         art = ergebnis["art"]
-        kasse_im_text = any(re.search(r"\b" + re.escape(m) + r"\b", ergebnis.get("text_kopf") or "", re.I)
-                            for m in self.kassen_muster)
+        kasse_im_text = kommunikation.von_kasse(ergebnis.get("text_kopf") or "", self.kassen_muster)
         relevant = immer or art not in ("sonstiges", "leer") or meta.get("kasse") or kasse_im_text
         if not relevant:
             rec = {"key": schluessel, "stand": meta.get("stand"), "leser": LESER_VERSION, "art": "irrelevant",
@@ -302,7 +318,8 @@ class KKLeistungen:
         automatisch = not ordner
         if automatisch:
             gemerkt = self.daten.get("drive_gefunden") or {}
-            if gemerkt.get("zeit") and gemerkt["zeit"] > (dt_util.now() - dt.timedelta(days=7)).isoformat():
+            if gemerkt.get("zeit") and gemerkt.get("v") == quellen.ORDNER_SUCHE_VERSION and \
+                    gemerkt["zeit"] > (dt_util.now() - dt.timedelta(days=7)).isoformat():
                 ordner = list(gemerkt.get("ordner") or [])
             else:
                 try:
@@ -310,7 +327,8 @@ class KKLeistungen:
                 except Exception as err:  # noqa: BLE001 – Suche ist ein Komfort
                     meldungen.append(f"Synology Drive: Ordnersuche fehlgeschlagen ({err})")
                     ordner = []
-                self.daten["drive_gefunden"] = {"zeit": dt_util.now().isoformat(timespec="seconds"), "ordner": ordner}
+                self.daten["drive_gefunden"] = {"zeit": dt_util.now().isoformat(timespec="seconds"), "ordner": ordner,
+                                                "v": quellen.ORDNER_SUCHE_VERSION}
             if not ordner:
                 self.status["quellen"]["drive"] = {"zustand": "keine passenden Ordner gefunden",
                                                    "name": zugang.get("titel")}

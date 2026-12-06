@@ -125,3 +125,13 @@ def test_wissen():
     assert wissen.icd_link("I10.90") == "https://gesund.bund.de/icd-code-suche/i10-9"
     assert wissen.icd_link("I10") == "https://gesund.bund.de/icd-code-suche/i10"
     assert wissen.hmv_gruppe("2199990000") == ("21", "Messgeräte für Körperzustände/-funktionen")
+
+
+def test_schreiben_der_kasse_erkennen():
+    assert kommunikation.von_kasse("DAK-Gesundheit\nPostzentrum\n12345 Musterstadt\nSehr geehrter Herr Muster", ["DAK"])
+    assert kommunikation.von_kasse("Sehr geehrter Herr Muster,\n...\nFreundliche Grüße\nIhre DAK-Gesundheit", ["DAK"])
+    # Arztbrief, der die Kasse nur nennt
+    brief = "Praxis Dr. med. Erika Beispiel · Lindenweg 3 · 12345 Musterstadt\nPatient: Max Muster, DAK\nBefund"
+    assert not kommunikation.von_kasse(brief, ["DAK"])
+    # Vordruck aus der Praxis
+    assert not kommunikation.von_kasse(beispiele.AU_TEXT, ["DAK"])

@@ -91,3 +91,22 @@ def test_erkennen_mit_pdf(la_pdf):
     stat = erkennen.statistik_ohne_inhalt(erg)
     assert stat["bereiche"]["ambulant"] == 8 and stat["felder"]["ambulant:mit_lanr"] == 8
     assert "Muster" not in str(stat) and "I10" not in str(stat)
+
+
+def test_spaltenkopf_aus_mehreren_stuecken():
+    def t(x, text):
+        return {"x": x, "y": 100.0, "t": text, "h": 8.0}
+
+    teile = [t(50, "verordnet"), t(90, "am"), t(150, "verordnet"), t(190, "von"), t(300, "Abgabedatum"),
+             t(400, "Lieferant/Apotheke"), t(560, "Arzneimittelname")]
+    kopf = la._spaltenkopf(teile)
+    assert [f for _x, f in kopf] == ["verordnet", "verordner", "abgabe", "erbringer", "arzneimittel"]
+    assert [x for x, _f in kopf] == [50, 150, 300, 400, 560]
+    # eine Datenzeile ist kein Spaltenkopf
+    assert la._spaltenkopf([t(50, "01.02.2025"), t(150, "Dr. med. Erika Beispiel,")]) is None
+
+
+def test_positionen_info_ohne_inhalte(la_pdf):
+    info = la.positionen_info(pdf_lesen.seiten(la_pdf))
+    assert info["seiten"] == 9 and info["kopf_erkannt"] >= 5 and info["titel_einzeln"] >= 5
+    assert "Muster" not in str(info) and "I10" not in str(info)

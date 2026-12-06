@@ -334,9 +334,11 @@ async def webdav_liste(hass: HomeAssistant, zugang: dict[str, Any], ordner: list
     return dateien
 
 
-ORDNER_MUSTER = re.compile(r"krankenkass|krankenversicher|\bdak\b|\btk\b|\baok\b|barmer|gesundheit|\barzt|ärzt|medizin|"
-                           r"\bepa\b|patientenakte|leistungsauskunft|krankmeld|arbeitsunf|\bau\b|rezept|medikament",
-                           re.IGNORECASE)
+# Wortanfang beachten: „Kochrezepte“ ist kein Ordner mit Rezepten vom Arzt
+ORDNER_MUSTER = re.compile(r"\bkrankenkass|\bkrankenversicher|\bdak\b|\btk\b|\baok\b|\bbarmer|\bgesundheit|\barzt|\bärzt|"
+                           r"\bmedizin|\bepa\b|\bpatientenakte|\bleistungsauskunft|\bkrankmeld|\barbeitsunf|\bau\b|"
+                           r"\b(?:e-)?rezepte?\b|\bmedikament", re.IGNORECASE)
+ORDNER_SUCHE_VERSION = 2
 ORDNER_START = ("/home/Drive", "/home", "")
 
 

@@ -89,7 +89,23 @@ def aus_mail(mail: dict[str, Any], kassen_domains: list[str], personen_vornamen:
 
 
 _KVNR = re.compile(r"\b([A-Z])(\d{9})\b")
-_BRIEFKOPF_KASSE = re.compile(r"(Postzentrum|Ihre DAK|DAK-Gesundheit\s*\n|Freundliche Grüße\s*\n\s*Ihre )", re.I)
+_BRIEFKOPF_KASSE = re.compile(r"(Postzentrum|\bIhre\s+(?:DAK|TK|AOK|Barmer|IKK|BKK|KKH|hkk|Techniker)\b|"
+                              r"Freundliche Grüße\s*\n\s*Ihre )", re.I)
+
+
+def von_kasse(kopf: str, kassen_muster: list[str]) -> bool:
+    """Schreiben der Krankenkasse selbst (nicht nur ein Arztbrief, in dem die Kasse genannt ist)."""
+    t = kopf or ""
+    if _BRIEFKOPF_KASSE.search(t[:1500]):
+        return True
+    if re.search(r"Krankenkasse\s+bzw\.?\s+Kostenträger", t[:400], re.I):
+        return False  # Vordruck aus der Praxis (AU, Rezept, Überweisung) – kein Schreiben der Kasse
+    for m in kassen_muster:
+        if not m:
+            continue
+        if re.search(r"\b" + re.escape(m), t[:80], re.I) or re.search(r"\bIhre\s+" + re.escape(m) + r"\b", t, re.I):
+            return True
+    return False
 
 
 def aus_dokument(meta: dict[str, Any], text: str, kassen_muster: list[str], personen_vornamen: dict[str, str],
