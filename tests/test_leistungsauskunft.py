@@ -117,15 +117,17 @@ def test_formulare_und_versetzter_kopf_wie_original(la_pdf):
     Beschriftung der ersten Spalte eine halbe Zeile versetzt."""
     original, _ = la.aus_seiten(pdf_lesen.seiten(la_pdf))
     for stil, kopf in (("formulare", "gleich"), ("spalten", "versetzt"), ("formulare", "versetzt"),
-                       ("zellen", "gleich"), ("zellen", "versetzt")):
+                       ("zellen", "gleich"), ("zellen", "versetzt"), ("spalten", "eingerueckt")):
         seiten = pdf_lesen.seiten(beispiele.leistungsauskunft_pdf(stil, kopf))
         zeilen, stat = la.aus_seiten(seiten)
         assert zeilen == original, (stat, kopf)
         assert stat["ohne_spalte"] == 0 and stat["koepfe"] == 5
         assert stat.get("kopf_ergaenzt", 0) == (5 if kopf == "versetzt" else 0)
+        assert stat.get("kopf_ausgerichtet", 0) == (5 if kopf == "eingerueckt" else 0)
         if stil == "formulare":
-            # Positionen aus dem Formular umgerechnet, der doppelt gemeldete Formulartext verworfen
-            assert sum(s["formulare"] for s in seiten) == sum(s["doppelt"] for s in seiten) > 20
+            # Positionen aus dem Formular umgerechnet, doppelt gemeldeter Formulartext (bis pypdf 6) verworfen
+            formulare = sum(s["formulare"] for s in seiten)
+            assert formulare > 20 and sum(s["doppelt"] for s in seiten) in (0, formulare)
             texte = [t["t"] for s in seiten for t in s["teile"]]
             assert texte.count("Klinikum Musterstadt,") == 1
 
@@ -162,7 +164,7 @@ def test_abgleich_verwirft_verschobene_positionen():
 
 def test_positionen_info_mit_formularen_ohne_inhalte():
     info = la.positionen_info(pdf_lesen.seiten(beispiele.leistungsauskunft_pdf("formulare", "versetzt")))
-    assert info["formulare"] > 20 and info["doppelt_verworfen"] == info["formulare"]
+    assert info["formulare"] > 20 and info["doppelt_verworfen"] in (0, info["formulare"])
     assert info["kopf_ergaenzt"] == 5 and info["kopf_erkannt"] == 0 and info["pypdf"]
     umgebung = info["umgebung"][0]["zeilen"]
     assert any(st[1] == "zeitraum" for z in umgebung for st in z["stuecke"])
@@ -174,7 +176,20 @@ def test_positionen_info_mit_formularen_ohne_inhalte():
 def test_position_bei_zellen_auf_gleicher_grundlinie():
     """pypdf merkt sich bei Textblöcken auf derselben Grundlinie die falsche Position – hier wird sie korrigiert."""
     seiten = pdf_lesen.seiten(beispiele.leistungsauskunft_pdf("zellen"))
-    assert sum(s["korrigiert"] for s in seiten) > 50
+    if pdf_lesen._pypdf_hauptversion() < 7:  # ab pypdf 7 meldet pypdf die Position selbst richtig
+        assert sum(s["korrigiert"] for s in seiten) > 50
     kopf = next(z for s in seiten for z in pdf_lesen.zeilen(s["teile"]) if z["text"].startswith("Zeitraum"))
     assert [round(t["x"]) for t in kopf["teile"]] == [64, 159, 370, 581]
     assert all(t["x"] > 1 for s in seiten for t in s["teile"])
+
+
+def test_aufbau_ohne_inhalte(la_pdf):
+    _zeilen, stat = la.aus_seiten(pdf_lesen.seiten(la_pdf))
+    amb = stat["aufbau"]["ambulant"]
+    assert [f for f, _x in amb["kopf"]] == ["zeitraum", "erbringer", "diagnose"]
+    erster = amb["beispiele"][0]
+    assert erster["zeitraum"] == ["14d1b", "10d1"] and any("n" in g for g in erster["erbringer"])
+    assert any("i" in g for g in erster["diagnose"])
+    text = str(stat["aufbau"])
+    for verboten in ("Muster", "I10", "Beispiel", "Hypertonie", "Linden"):
+        assert verboten not in text

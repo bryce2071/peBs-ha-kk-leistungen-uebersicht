@@ -25,6 +25,11 @@ def pypdf_version() -> str:
         return "fehlt"
 
 
+def _pypdf_hauptversion() -> int:
+    m = re.match(r"(\d+)", pypdf_version())
+    return int(m.group(1)) if m else 0
+
+
 def ist_pdf(daten: bytes | None) -> bool:
     return bool(daten) and daten[:1024].lstrip().startswith(b"%PDF")
 
@@ -100,6 +105,9 @@ def _xobjekt(ressourcen: Any, name: Any) -> Any:
         return None
 
 
+_TEXTBEFEHLE = (b"Tj", b"TJ", b"'", b'"')
+
+
 def _ohne_leer(text: str) -> str:
     return re.sub(r"\s+", "", text or "")
 
@@ -112,8 +120,9 @@ class _Besucher:
       auf derselben Grundlinie wie der vorige (Spaltenköpfe, einzeilige Zellen) und wird die Schrift vor der
       Position gesetzt, bleibt diese gemerkte Position auf dem Blockanfang stehen (links unten auf der Seite).
       Deshalb gilt hier die Position beim ersten Textbefehl des Stücks.
-    - Text in Formularen (Form-XObjects) kommt mit Positionen relativ zum Formular und wird danach noch einmal als
-      Ganzes gemeldet. Die Stücke werden mit der Lage des Formulars umgerechnet, die doppelte Meldung verworfen.
+    - Text in Formularen (Form-XObjects) kommt mit Positionen relativ zum Formular und wird (bis pypdf 6) danach
+      noch einmal als Ganzes gemeldet. Die Stücke werden mit der Lage des Formulars umgerechnet, die doppelte
+      Meldung verworfen.
     """
 
     def __init__(self, seite: Any, hoehe: float, x0: float, y0: float) -> None:
@@ -126,6 +135,8 @@ class _Besucher:
         self.mehrzeilig = 0
         self.korrigiert = 0
         self.seite_erste: tuple[list[float], list[float]] | None = None
+        # ab pypdf 7 wird Formulartext nicht mehr ein zweites Mal gemeldet
+        self.doppelt_moeglich = _pypdf_hauptversion() < 7
 
     def _besitzer(self) -> dict[str, Any] | None:
         """Formular, dessen Inhalt gerade gelesen wird (None: die Seite selbst)."""
@@ -134,17 +145,9 @@ class _Besucher:
                 return rahmen
         return None
 
-    def vorher(self, op: bytes, operanden: Any, cm: list[float], tm: list[float]) -> None:
+    def vorher(self, op: bytes, operanden: Any, cm: list[float], _tm: list[float]) -> None:
         if self.stapel and self.stapel[-1]["form"]:
             self.stapel[-1]["innen"] = True
-        if op in (b"Tj", b"TJ"):
-            besitzer = self._besitzer()
-            if besitzer is None:
-                if self.seite_erste is None:
-                    self.seite_erste = (list(cm), list(tm))
-            elif besitzer.get("erste") is None:
-                besitzer["erste"] = (list(cm), list(tm))
-            return
         if op != b"Do":
             return
         besitzer = self._besitzer()
@@ -163,7 +166,17 @@ class _Besucher:
         self.formulare += 1
         self.stapel.append({"form": True, "innen": False, "matrix": matrix, "res": eigene or res, "puffer": []})
 
-    def nachher(self, op: bytes, _operanden: Any, _cm: list[float], _tm: list[float]) -> None:
+    def nachher(self, op: bytes, _operanden: Any, cm: list[float], tm: list[float]) -> None:
+        if op in _TEXTBEFEHLE:
+            # Erst nach dem Befehl: neuere pypdf-Versionen melden das vorige Stück während des nächsten Textbefehls.
+            # Die Matrizen danach sind die Startposition dieses Textes (pypdf rückt sie beim Text nicht weiter).
+            besitzer = self._besitzer()
+            if besitzer is None:
+                if self.seite_erste is None:
+                    self.seite_erste = (list(cm), list(tm))
+            elif besitzer.get("erste") is None:
+                besitzer["erste"] = (list(cm), list(tm))
+            return
         if op != b"Do" or not self.stapel:
             return
         rahmen = self.stapel.pop()
@@ -171,7 +184,8 @@ class _Besucher:
             return
         puffer = rahmen["puffer"]
         doppelt = None
-        if puffer and _ohne_leer(puffer[-1][0]) == _ohne_leer("".join(p[0] for p in puffer[:-1])):
+        if self.doppelt_moeglich and puffer and \
+                _ohne_leer(puffer[-1][0]) == _ohne_leer("".join(p[0] for p in puffer[:-1])):
             doppelt = puffer.pop()
             if doppelt[0].strip():
                 self.doppelt += 1

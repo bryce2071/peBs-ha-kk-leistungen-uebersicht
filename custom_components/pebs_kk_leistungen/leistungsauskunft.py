@@ -110,13 +110,15 @@ def _feld(text: str) -> str | None:
 # ---------------------------------------------------------------- Weg 1: Positionen aus der PDF
 
 def aus_seiten(seiten: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Datensätze aus den Textstücken der PDF (Spalten nach x-Position)."""
+    """Datensätze aus den Textstücken der PDF (Spalten nach x-Position).
+
+    Erst werden Bereichstitel, Spaltenköpfe und Datenzeilen bestimmt, dann die Spaltenanfänge an den Daten
+    ausgerichtet (stehen die Daten einer Spalte durchgehend etwas links von ihrer Beschriftung, beginnt die Spalte
+    dort) und zuletzt die Zeilen zu Datensätzen zusammengefasst.
+    """
+    stat: dict[str, Any] = {"weg": "positionen", "seiten": len(seiten), "ohne_spalte": 0, "zusammengezogen": 0}
+    ereignisse: list[tuple[str, Any, Any]] = []  # (art, inhalt, seite)
     bereich: str | None = None
-    bereich_name = ""
-    spalten: list[tuple[float, str]] | None = None
-    saetze: list[dict[str, Any]] = []
-    aktuell: dict[str, Any] | None = None
-    stat = {"weg": "positionen", "seiten": len(seiten), "ohne_spalte": 0, "zusammengezogen": 0}
     for seite in seiten:
         hoehe = seite["hoehe"] or 842.0
         for zeile in pdf_lesen.zeilen(seite["teile"]):
@@ -129,47 +131,135 @@ def aus_seiten(seiten: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict
                 continue
             neu = bereich_titel(text) if len(zeile["teile"]) == 1 else None
             if neu:
-                bereich, bereich_name, spalten, aktuell = neu, text, None, None
+                bereich = neu
+                ereignisse.append(("titel", (neu, text), seite["nr"]))
                 continue
             kopf = _spaltenkopf(zeile["teile"], bereich)
             if kopf:
                 if bereich is None:
-                    bereich, bereich_name = "sonstige", "Sonstige Leistungen"
-                if kopf[0][0] == 0.0 and kopf[0][1] not in {f for _x, f in kopf[1:]}:
-                    stat["kopf_ergaenzt"] = stat.get("kopf_ergaenzt", 0) + 1
-                stat["koepfe"] = stat.get("koepfe", 0) + 1
-                # die erste Spalte reicht bis zum linken Rand (Daten stehen manchmal etwas links vom Spaltenkopf)
-                spalten, aktuell = [(0.0, kopf[0][1])] + kopf[1:], None
+                    bereich = "sonstige"
+                ereignisse.append(("kopf", {"felder": kopf, "x": Counter()}, seite["nr"]))
                 continue
             if len(zeile["teile"]) == 1 and len(_alle_felder(text)) >= 3:
                 stat["zusammengezogen"] += 1  # Spalten in einem Stück – Positionen helfen hier nicht
-            if not bereich or not spalten:
+            for art, inhalt, _nr in reversed(ereignisse):
+                if art == "kopf":
+                    inhalt["x"].update(round(t["x"]) for t in zeile["teile"])
+                    break
+                if art == "titel":
+                    break
+            ereignisse.append(("daten", zeile, seite["nr"]))
+
+    bereich, bereich_name = None, ""
+    spalten: list[tuple[float, str]] | None = None
+    saetze: list[dict[str, Any]] = []
+    aktuell: dict[str, Any] | None = None
+    aufbau: dict[str, dict[str, Any]] = {}
+    for art, inhalt, seite_nr in ereignisse:
+        if art == "titel":
+            (bereich, bereich_name), spalten, aktuell = inhalt, None, None
+            continue
+        if art == "kopf":
+            kopf = inhalt["felder"]
+            if bereich is None:
+                bereich, bereich_name = "sonstige", "Sonstige Leistungen"
+            if kopf[0][0] == 0.0 and kopf[0][1] not in {f for _x, f in kopf[1:]}:
+                stat["kopf_ergaenzt"] = stat.get("kopf_ergaenzt", 0) + 1
+            stat["koepfe"] = stat.get("koepfe", 0) + 1
+            ausgerichtet = _an_daten_ausrichten(kopf, inhalt["x"])
+            if ausgerichtet != kopf:
+                stat["kopf_ausgerichtet"] = stat.get("kopf_ausgerichtet", 0) + 1
+            # die erste Spalte reicht bis zum linken Rand (Daten stehen manchmal etwas links vom Spaltenkopf)
+            spalten, aktuell = [(0.0, ausgerichtet[0][1])] + ausgerichtet[1:], None
+            if bereich not in aufbau:
+                aufbau[bereich] = {"kopf": [[f, round(x)] for x, f in kopf],
+                                   "spalten": [[f, round(x)] for x, f in spalten],
+                                   "daten_x": [[x, n] for x, n in inhalt["x"].most_common(12)], "beispiele": [],
+                                   "teile": 0, "ueberlang": 0}
+            continue
+        zeile = inhalt
+        if not bereich or not spalten:
+            continue
+        zellen_zeile: dict[str, list[dict[str, Any]]] = {}
+        a = aufbau.get(bereich)
+        for teil in zeile["teile"]:
+            feld = _spalte_fuer(spalten, teil["x"])
+            if feld is None:
+                stat["ohne_spalte"] += 1
                 continue
-            zellen_zeile: dict[str, list[dict[str, Any]]] = {}
-            for teil in zeile["teile"]:
-                feld = _spalte_fuer(spalten, teil["x"])
-                if feld is None:
-                    stat["ohne_spalte"] += 1
-                    continue
-                zellen_zeile.setdefault(feld, []).append(teil)
-            texte = {f: pdf_lesen.zusammensetzen(t) for f, t in zellen_zeile.items()}
-            erste = spalten[0][1]
-            beginn = texte.get(erste, "")
-            if beginn and _DATUM_ANFANG.match(beginn) and (aktuell is None or not aktuell["erwartet_bis"]):
-                aktuell = {"bereich": bereich, "bereich_name": bereich_name, "zellen": {}, "seite": seite["nr"],
-                           "erwartet_bis": False}
-                saetze.append(aktuell)
-            elif beginn and aktuell is not None and aktuell["erwartet_bis"] and _DATUM_ANFANG.match(beginn):
-                aktuell["erwartet_bis"] = False
-            if aktuell is None:
-                continue
-            for f, t in texte.items():
-                aktuell["zellen"].setdefault(f, []).append(t)
-            if beginn:
-                aktuell["erwartet_bis"] = bool(re.search(r"\bbis\s*$", beginn))
+            zellen_zeile.setdefault(feld, []).append(teil)
+            if a is not None:
+                # Stücke, die weit in die nächste Spalte reichen, sind vermutlich zusammengezogene Zellen
+                a["teile"] += 1
+                naechste = next((x for x, _f in spalten if x > teil["x"] + 4.0), None)
+                if naechste is not None and teil["x"] + len(teil["t"]) * (teil.get("h") or 8.0) * 0.45 > naechste + 15:
+                    a["ueberlang"] += 1
+        texte = {f: pdf_lesen.zusammensetzen(t) for f, t in zellen_zeile.items()}
+        erste = spalten[0][1]
+        beginn = texte.get(erste, "")
+        if beginn and _DATUM_ANFANG.match(beginn) and (aktuell is None or not aktuell["erwartet_bis"]):
+            aktuell = {"bereich": bereich, "bereich_name": bereich_name, "zellen": {}, "seite": seite_nr,
+                       "erwartet_bis": False}
+            saetze.append(aktuell)
+            beispiele = aufbau.get(bereich, {}).get("beispiele")
+            if beispiele is not None and len(beispiele) < 3:
+                beispiele.append(aktuell)
+        elif beginn and aktuell is not None and aktuell["erwartet_bis"] and _DATUM_ANFANG.match(beginn):
+            aktuell["erwartet_bis"] = False
+        if aktuell is None:
+            continue
+        for f, t in texte.items():
+            aktuell["zellen"].setdefault(f, []).append(t)
+        if beginn:
+            aktuell["erwartet_bis"] = bool(re.search(r"\bbis\s*$", beginn))
     zeilen_aus = [z for s in saetze if (z := satz_zu_zeile(s))]
     stat["datensaetze"] = len(saetze)
+    for a in aufbau.values():  # Zellen der ersten Datensätze nur als Gestalt (Länge, Art) – ohne Inhalt
+        a["beispiele"] = [{f: [_gestalt(t) for t in zeilen] for f, zeilen in s["zellen"].items()}
+                          for s in a["beispiele"]]
+    stat["aufbau"] = aufbau
     return zeilen_aus, stat
+
+
+def _an_daten_ausrichten(kopf: list[tuple[float, str]], xs: Counter) -> list[tuple[float, str]]:
+    """Spaltenanfang an die linke Kante der Daten legen, wenn diese durchgehend etwas links der Beschriftung liegt."""
+    if not xs:
+        return kopf
+    aus: list[tuple[float, str]] = [kopf[0]]
+    for i in range(1, len(kopf)):
+        x, feld = kopf[i]
+        vorher = aus[-1][0]
+        kandidaten = [(n, kx) for kx, n in xs.items() if vorher + 10 < kx < x - 3 and kx >= x - 25 and n >= 3]
+        if kandidaten:
+            n, kx = max(kandidaten)
+            if n >= 0.5 * xs.get(round(x), 0):
+                x = float(kx)
+        aus.append((x, feld))
+    return aus
+
+
+_PZN = re.compile(r"(?<!\d)\d{7,8}(?!\d)")
+_NEUN = re.compile(r"(?<!\d)\d{9}(?!\d)")
+_ICD = re.compile(r"\b[A-TV-Z]\d{2}(?:\.\d{1,2})?\b")
+
+
+def _gestalt(text: str) -> str:
+    """Gestalt einer Zellzeile ohne Inhalt: Länge und was darin vorkommt (Datum, Nummern, Codes, „bis“)."""
+    zeichen = str(len(text))
+    daten = len(re.findall(r"\d{1,2}\.\d{1,2}\.\d{4}", text))
+    if daten:
+        zeichen += f"d{daten}"
+    if re.search(r"\bbis\b", text):
+        zeichen += "b"
+    if _NEUN.search(text):
+        zeichen += "n"
+    if _PZN.search(text):
+        zeichen += "p"
+    if _ICD.search(text):
+        zeichen += "i"
+    if not daten and zeichen == str(len(text)) and any(c.isdigit() for c in text):
+        zeichen += "z"
+    return zeichen
 
 
 def _alle_felder(text: str) -> list[str]:

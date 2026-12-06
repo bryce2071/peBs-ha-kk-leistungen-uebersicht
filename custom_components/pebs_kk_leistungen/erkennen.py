@@ -62,6 +62,9 @@ def lesen(pdf: bytes | None, text: str | None, meta: dict[str, Any], heute: str)
             zeilen, stat = text_zeilen, text_stat
             if pos_stat.get("datensaetze"):
                 stat["positionen_verworfen"] = pos_stat.get("datensaetze")
+            for schluessel in ("aufbau", "koepfe", "kopf_ergaenzt", "kopf_ausgerichtet"):
+                if pos_stat.get(schluessel):
+                    stat[schluessel] = pos_stat[schluessel]
             if zeilen:
                 hinweise.append("Spalten ohne Positionen gelesen – Namen und Diagnosetexte können ungenau sein.")
         if info:
@@ -137,4 +140,6 @@ def statistik_ohne_inhalt(ergebnis: dict[str, Any]) -> dict[str, Any]:
             "koepfe": (ergebnis.get("statistik") or {}).get("koepfe"),
             "kopf_ergaenzt": (ergebnis.get("statistik") or {}).get("kopf_ergaenzt"),
             "positionen_verworfen": (ergebnis.get("statistik") or {}).get("positionen_verworfen"),
+            "kopf_ausgerichtet": (ergebnis.get("statistik") or {}).get("kopf_ausgerichtet"),
+            "aufbau": (ergebnis.get("statistik") or {}).get("aufbau"),
             "zeitraum": (ergebnis.get("kopf") or {}).get("zeitraum")}

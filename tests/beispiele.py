@@ -119,8 +119,9 @@ def leistungsauskunft_pdf(stil: str = "spalten", kopf: str = "gleich") -> bytes:
     Textblock), „zellen“ (jede Zelle ein eigener Textblock in Lesereihenfolge, Schrift vor der Position gesetzt –
     so verliert pypdf bei Zellen auf derselben Grundlinie die Position) oder „formulare“ (Spaltenköpfe und jeder
     Datensatz in einem eigenen Form-XObject, wie es manche PDF-Erzeuger tun).
-    kopf: „gleich“ (alle Spaltenköpfe auf einer Höhe) oder „versetzt“ (Beschriftung der ersten Spalte eine halbe
-    Zeile tiefer, die übrigen mit einer zweiten Zeile darunter und einem Zusatz rechts daneben).
+    kopf: „gleich“ (alle Spaltenköpfe auf einer Höhe), „versetzt“ (Beschriftung der ersten Spalte eine halbe
+    Zeile tiefer, die übrigen mit einer zweiten Zeile darunter und einem Zusatz rechts daneben) oder „eingerueckt“
+    (Beschriftungen acht Punkt rechts vom Anfang der Daten).
     """
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.pdfgen import canvas
@@ -157,7 +158,7 @@ def leistungsauskunft_pdf(stil: str = "spalten", kopf: str = "gleich") -> bytes:
             if kopf == "versetzt" and i == 0:
                 s.append((x + 0.03, 24.58 + 0.965, beschriftung, f"k{gruppe}"))
                 continue
-            s.append((x + 0.03, 24.58, beschriftung, f"k{gruppe}"))
+            s.append((x + (1.0 if kopf == "eingerueckt" and i > 0 else 0.03), 24.58, beschriftung, f"k{gruppe}"))
             if kopf == "versetzt" and feld in zusatz:
                 s.append((x + 0.03, 24.58 + 1.93, zusatz[feld], f"k{gruppe}"))
         if kopf == "versetzt":
