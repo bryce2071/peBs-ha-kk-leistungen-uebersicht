@@ -115,8 +115,10 @@ SECTIONEN = [
 def leistungsauskunft_pdf(stil: str = "spalten", kopf: str = "gleich") -> bytes:
     """PDF im Aufbau der DAK-Leistungsauskunft.
 
-    stil: „spalten“ (wie das Original, Spalte für Spalte geschrieben), „zeilen“ (Zeile für Zeile) oder
-    „formulare“ (Spaltenköpfe und jeder Datensatz in einem eigenen Form-XObject, wie es manche PDF-Erzeuger tun).
+    stil: „spalten“ (wie das Original, Spalte für Spalte geschrieben), „zeilen“ (Zeile für Zeile in einem
+    Textblock), „zellen“ (jede Zelle ein eigener Textblock in Lesereihenfolge, Schrift vor der Position gesetzt –
+    so verliert pypdf bei Zellen auf derselben Grundlinie die Position) oder „formulare“ (Spaltenköpfe und jeder
+    Datensatz in einem eigenen Form-XObject, wie es manche PDF-Erzeuger tun).
     kopf: „gleich“ (alle Spaltenköpfe auf einer Höhe) oder „versetzt“ (Beschriftung der ersten Spalte eine halbe
     Zeile tiefer, die übrigen mit einer zweiten Zeile darunter und einem Zusatz rechts daneben).
     """
@@ -198,6 +200,15 @@ def leistungsauskunft_pdf(stil: str = "spalten", kopf: str = "gleich") -> bytes:
                 c.translate(ox, oy)
                 c.doForm(formname)
                 c.restoreState()
+        elif stil == "zellen":
+            c.setFont("Helvetica", 8)
+            for xp, yp, t, _g in sorted(s, key=lambda e: (e[1], e[0])):
+                to = c.beginText()
+                to.setFont("Helvetica", 8)
+                to.setTextOrigin(xp / 100 * breite, hoehe - yp / 100 * hoehe)
+                to.textOut(t)
+                # „BT /F1 8 Tf … x y Tm (…) Tj ET“ – ohne den Sprung zum Ursprung, den reportlab sonst voranstellt
+                c._code.append(to.getCode().replace("BT 1 0 0 1 0 0 Tm ", "BT ", 1))
         else:
             _text_schreiben(c, s, breite, hoehe, stil)
         c.showPage()

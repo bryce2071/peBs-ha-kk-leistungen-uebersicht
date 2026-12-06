@@ -222,8 +222,8 @@ def _kopf_aus(teile: list[dict[str, Any]], bereich: str | None = None,
         if felder and felder[-1][1] == f and f not in ("behandlung",):
             continue
         felder.append((t["x"], f))
-    if len(felder) < 2:
-        return None
+    if len(felder) < 2 or any(b[0] <= a[0] + 2.0 for a, b in zip(felder, felder[1:])):
+        return None  # Beschriftungen übereinander statt nebeneinander: Positionen unbrauchbar
     namen = [f for _x, f in felder]
     if namen[0] in ERSTE_SPALTE:
         return None if davor is not None else felder
@@ -283,6 +283,7 @@ def positionen_info(seiten: list[dict[str, Any]]) -> dict[str, Any]:
         "formulare": sum(s.get("formulare", 0) for s in seiten),
         "doppelt_verworfen": sum(s.get("doppelt", 0) for s in seiten),
         "mehrzeilig": sum(s.get("mehrzeilig", 0) for s in seiten),
+        "position_korrigiert": sum(s.get("korrigiert", 0) for s in seiten),
         "titel_einzeln": 0, "titel_in_mehreren_stuecken": 0, "kopf_erkannt": 0, "kopf_ergaenzt": 0,
         "kopf_teilweise": [], "umgebung": [],
     }

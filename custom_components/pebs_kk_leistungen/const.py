@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_kk_leistungen"
 NAME = "peBs Krankenkassenleistungen"
-VERSION = "1.0.4"
+VERSION = "1.0.5"
 REPO = "https://github.com/bryce2071/peBs-ha-kk-leistungen-uebersicht"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -19,7 +19,7 @@ WS_ABO = f"{DOMAIN}/abonnieren"
 SIGNAL_NEU = f"{DOMAIN}_neu"
 SPEICHER_VERSION = 1
 # Ändert sich das Auslesen so, dass alte Ergebnisse falsch wären: erhöhen – dann wird alles neu gelesen
-LESER_VERSION = 4
+LESER_VERSION = 5
 START_VERZOEGERUNG_S = 120
 ORDNER = "pebs_kk_leistungen"  # im Konfigurationsordner: hochgeladene und abgelegte PDFs
 MAX_DATEI_BYTES = 15 * 1024 * 1024  # Home Assistant nimmt höchstens 16 MB je Anfrage an

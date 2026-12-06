@@ -113,9 +113,11 @@ def test_positionen_info_ohne_inhalte(la_pdf):
 
 
 def test_formulare_und_versetzter_kopf_wie_original(la_pdf):
-    """Andere PDF-Erzeuger: Text in Form-XObjects, Beschriftung der ersten Spalte eine halbe Zeile versetzt."""
+    """Andere PDF-Erzeuger: Text in Form-XObjects, jede Zelle ein eigener Textblock auf gemeinsamer Grundlinie,
+    Beschriftung der ersten Spalte eine halbe Zeile versetzt."""
     original, _ = la.aus_seiten(pdf_lesen.seiten(la_pdf))
-    for stil, kopf in (("formulare", "gleich"), ("spalten", "versetzt"), ("formulare", "versetzt")):
+    for stil, kopf in (("formulare", "gleich"), ("spalten", "versetzt"), ("formulare", "versetzt"),
+                       ("zellen", "gleich"), ("zellen", "versetzt")):
         seiten = pdf_lesen.seiten(beispiele.leistungsauskunft_pdf(stil, kopf))
         zeilen, stat = la.aus_seiten(seiten)
         assert zeilen == original, (stat, kopf)
@@ -167,3 +169,12 @@ def test_positionen_info_mit_formularen_ohne_inhalte():
     text = str(info)
     for verboten in ("Muster", "I10", "Klinikum", "Appendizitis", "X123", "Zahnfee", "Stand"):
         assert verboten not in text
+
+
+def test_position_bei_zellen_auf_gleicher_grundlinie():
+    """pypdf merkt sich bei Textblöcken auf derselben Grundlinie die falsche Position – hier wird sie korrigiert."""
+    seiten = pdf_lesen.seiten(beispiele.leistungsauskunft_pdf("zellen"))
+    assert sum(s["korrigiert"] for s in seiten) > 50
+    kopf = next(z for s in seiten for z in pdf_lesen.zeilen(s["teile"]) if z["text"].startswith("Zeitraum"))
+    assert [round(t["x"]) for t in kopf["teile"]] == [64, 159, 370, 581]
+    assert all(t["x"] > 1 for s in seiten for t in s["teile"])

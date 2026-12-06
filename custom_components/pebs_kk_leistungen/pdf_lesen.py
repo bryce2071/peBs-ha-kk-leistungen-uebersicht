@@ -107,9 +107,13 @@ def _ohne_leer(text: str) -> str:
 class _Besucher:
     """Sammelt die Textstücke einer Seite mit ihrer Position auf der Seite.
 
-    pypdf liest Text in Formularen (Form-XObjects) mit Positionen relativ zum Formular und meldet danach den ganzen
-    Formulartext noch einmal an der Stelle davor. Hier werden die Stücke aus dem Formular mit dessen Lage auf der
-    Seite umgerechnet und die doppelte Meldung verworfen.
+    Zwei Eigenheiten von pypdf werden ausgeglichen:
+    - pypdf meldet ein Textstück mit der Position, die beim letzten Zeilenwechsel galt. Beginnt ein neuer Textblock
+      auf derselben Grundlinie wie der vorige (Spaltenköpfe, einzeilige Zellen) und wird die Schrift vor der
+      Position gesetzt, bleibt diese gemerkte Position auf dem Blockanfang stehen (links unten auf der Seite).
+      Deshalb gilt hier die Position beim ersten Textbefehl des Stücks.
+    - Text in Formularen (Form-XObjects) kommt mit Positionen relativ zum Formular und wird danach noch einmal als
+      Ganzes gemeldet. Die Stücke werden mit der Lage des Formulars umgerechnet, die doppelte Meldung verworfen.
     """
 
     def __init__(self, seite: Any, hoehe: float, x0: float, y0: float) -> None:
@@ -120,6 +124,8 @@ class _Besucher:
         self.formulare = 0
         self.doppelt = 0
         self.mehrzeilig = 0
+        self.korrigiert = 0
+        self.seite_erste: tuple[list[float], list[float]] | None = None
 
     def _besitzer(self) -> dict[str, Any] | None:
         """Formular, dessen Inhalt gerade gelesen wird (None: die Seite selbst)."""
@@ -128,9 +134,17 @@ class _Besucher:
                 return rahmen
         return None
 
-    def vorher(self, op: bytes, operanden: Any, cm: list[float], _tm: list[float]) -> None:
+    def vorher(self, op: bytes, operanden: Any, cm: list[float], tm: list[float]) -> None:
         if self.stapel and self.stapel[-1]["form"]:
             self.stapel[-1]["innen"] = True
+        if op in (b"Tj", b"TJ"):
+            besitzer = self._besitzer()
+            if besitzer is None:
+                if self.seite_erste is None:
+                    self.seite_erste = (list(cm), list(tm))
+            elif besitzer.get("erste") is None:
+                besitzer["erste"] = (list(cm), list(tm))
+            return
         if op != b"Do":
             return
         besitzer = self._besitzer()
@@ -171,6 +185,16 @@ class _Besucher:
 
     def text(self, t: str, cm: list[float], tm: list[float], _schrift: Any, groesse: float) -> None:
         besitzer = self._besitzer()
+        # jede Meldung schließt ein Stück ab – auch leere oder nur aus Leerzeichen
+        if besitzer is None:
+            erste, self.seite_erste = self.seite_erste, None
+        else:
+            erste, besitzer["erste"] = besitzer.get("erste"), None
+        if t and t.strip() and erste is not None:
+            # Position beim ersten Textbefehl dieses Stücks statt der von pypdf gemerkten
+            if _mal(_matrix(tm), _matrix(cm))[4:] != _mal(_matrix(erste[1]), _matrix(erste[0]))[4:]:
+                self.korrigiert += 1
+            cm, tm = erste
         if besitzer is not None:
             besitzer["puffer"].append((t or "", list(cm), list(tm), groesse, False))
             return
@@ -214,7 +238,8 @@ def seiten(daten: bytes, max_seiten: int = MAX_SEITEN) -> list[dict[str, Any]]:
             b.nachher(b"Do", None, EINHEIT, EINHEIT)
         b.teile.sort(key=lambda s: (s["y"], s["x"]))
         aus.append({"nr": nr, "breite": breite, "hoehe": hoehe, "teile": b.teile,
-                    "formulare": b.formulare, "doppelt": b.doppelt, "mehrzeilig": b.mehrzeilig})
+                    "formulare": b.formulare, "doppelt": b.doppelt, "mehrzeilig": b.mehrzeilig,
+                    "korrigiert": b.korrigiert})
     return aus
 
 
