@@ -61,7 +61,7 @@ LEER: dict[str, Any] = {
     "drive_gefunden": {},
     "ki": {},
 }
-_UNWICHTIG = ("irrelevant",)
+_UNWICHTIG = ("irrelevant", "fehler")
 
 
 def _leer() -> dict[str, Any]:
@@ -190,7 +190,14 @@ class KKLeistungen:
 
     async def _dokument(self, schluessel: str, meta: dict[str, Any], pdf: bytes | None, text: str | None,
                         immer: bool = False) -> dict[str, Any]:
-        ergebnis = await self.hass.async_add_executor_job(erkennen.lesen, pdf, text, meta, self.heute())
+        try:
+            ergebnis = await self.hass.async_add_executor_job(erkennen.lesen, pdf, text, meta, self.heute())
+        except Exception as err:  # noqa: BLE001 – ein kaputtes Dokument soll den Lauf nicht stoppen
+            _LOGGER.warning("Ein Dokument aus %s ist nicht lesbar (%s)", meta.get("quelle"), type(err).__name__)
+            rec = {"key": schluessel, "stand": meta.get("stand"), "leser": LESER_VERSION, "art": "fehler",
+                   "quelle": meta.get("quelle"), "titel": meta.get("titel"), "fehler": str(err)[:200]}
+            self.daten["dokumente"][schluessel] = rec
+            return rec
         art = ergebnis["art"]
         kasse_im_text = any(re.search(r"\b" + re.escape(m) + r"\b", ergebnis.get("text_kopf") or "", re.I)
                             for m in self.kassen_muster)
@@ -275,8 +282,8 @@ class KKLeistungen:
                 if (leistungsauskunft.ist_leistungsauskunft(text) or medikationsliste.ist_medikationsliste(text)) \
                         and "pdf" in (meta.get("mime") or "pdf"):
                     pdf = await quellen.paperless_pdf(self.hass, zugang, meta["id"], original=True)
-            except (quellen.QuellenFehler, TimeoutError, OSError) as err:
-                meldungen.append(f"Paperless-Dokument {meta['id']}: {err}")
+            except Exception as err:  # noqa: BLE001 – nächstes Dokument versuchen
+                meldungen.append(f"Paperless-Dokument {meta['id']}: {err or type(err).__name__}")
                 continue
             await self._dokument(k, meta, pdf, text, immer="krankmeldung" in meta.get("gruende", []))
             neu += 1
@@ -323,8 +330,10 @@ class KKLeistungen:
                 continue
             try:
                 pdf = await quellen.webdav_laden(self.hass, zugang, d["pfad"])
-            except (quellen.QuellenFehler, TimeoutError, OSError) as err:
-                meldungen.append(f"Synology Drive {d['pfad']}: {err}")
+            except Exception as err:  # noqa: BLE001 – nächste Datei versuchen
+                meldungen.append(f"Synology Drive: eine Datei nicht abrufbar ({err or type(err).__name__})")
+                continue
+            if pdf is None:
                 continue
             datum = _datum_aus_http(d.get("geaendert"))
             meta = {"id": d["pfad"], "titel": d["pfad"].rsplit("/", 1)[-1], "quelle": "drive", "stand": stand,
@@ -345,13 +354,18 @@ class KKLeistungen:
         for art in ("kommunikation", "dokumente"):
             if art == "kommunikation" and not domains:
                 continue
+            bekannte = self.daten["mail_uids"][art]
+            if art == "dokumente":  # Anhänge, die mit einer älteren Leser-Version gelesen wurden, neu holen
+                veraltet = {k.split(":")[1] for k, d in self.daten["dokumente"].items()
+                            if k.startswith("mail:") and d.get("leser") != LESER_VERSION}
+                bekannte = [u for u in bekannte if u not in veraltet]
             try:
-                erg = await self.hass.async_add_executor_job(quellen.mails_holen, zugang, domains,
-                                                             self.daten["mail_uids"][art], art)
+                erg = await self.hass.async_add_executor_job(quellen.mails_holen, zugang, domains, bekannte, art)
             except Exception as err:  # noqa: BLE001 – IMAP wirft viele Fehlerarten
                 meldungen.append(f"Mails ({art}): {err}")
-                st = {"zustand": "fehler", "text": str(err), "name": zugang.get("titel")}
-                break
+                st.update({"zustand": "fehler", "text": str(err)})
+                st[art] = {"fehler": str(err)[:200]}
+                continue
             for uid, m in erg["neu"].items():
                 if art == "kommunikation":
                     eintrag = kommunikation.aus_mail(m, domains, self._vornamen())
@@ -706,7 +720,8 @@ class KKLeistungen:
                                "person_erkannt": bool((d.get("kopf") or {}).get("person"))}
                               for i, d in enumerate(v for v in self.daten["dokumente"].values()
                                                     if v.get("art") not in _UNWICHTIG)],
-                "ignoriert": sum(1 for d in self.daten["dokumente"].values() if d.get("art") in _UNWICHTIG),
+                "ignoriert": sum(1 for d in self.daten["dokumente"].values() if d.get("art") == "irrelevant"),
+                "nicht_lesbar": sum(1 for d in self.daten["dokumente"].values() if d.get("art") == "fehler"),
                 "personen": len(self._personen()), "krankmeldungen_eigen": len(self.daten["krankmeldungen"]),
                 "kommunikation": len(self.daten["kommunikation"])}
 

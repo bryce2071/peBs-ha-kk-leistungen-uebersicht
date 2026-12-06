@@ -32,8 +32,11 @@ def lesen(pdf: bytes | None, text: str | None, meta: dict[str, Any], heute: str)
             hinweise.append(f"PDF nicht lesbar ({err}) – es wird nur der Text genutzt.")
             seiten = None
     voll = pos_text if len(pos_text.strip()) > 50 else (text or "")
-    if not voll.strip() and pdf:
-        voll = pdf_lesen.text(pdf)
+    if not voll.strip() and pdf and seiten is not None:
+        try:
+            voll = pdf_lesen.text(pdf)
+        except Exception as err:  # noqa: BLE001 – beschädigte PDF: ohne Text weiter
+            hinweise.append(f"PDF nicht lesbar ({err}).")
     titel = meta.get("titel") or ""
     ergebnis: dict[str, Any] = {"art": "sonstiges", "kopf": {}, "zeilen": [], "krankmeldungen": [], "statistik": {},
                                 "hinweise": hinweise, "text_kopf": voll[:1500]}

@@ -44,6 +44,18 @@ class QuellenFehler(Exception):
     """Eine Quelle ist nicht erreichbar oder liefert Unerwartetes."""
 
 
+async def _ganz_lesen(antwort: Any) -> bytes | None:
+    """Ganzen Inhalt lesen (``content.read(n)`` liefert nur, was gerade da ist); zu groß → None."""
+    if antwort.content_length and antwort.content_length > MAX_DATEI_BYTES:
+        return None
+    daten = bytearray()
+    async for stueck in antwort.content.iter_chunked(1 << 16):
+        daten += stueck
+        if len(daten) > MAX_DATEI_BYTES:
+            return None
+    return bytes(daten)
+
+
 def _eintrag(hass: HomeAssistant, domain: str, wahl: str | None) -> Any:
     """Gewählter Eintrag einer Integration, sonst der erste geladene."""
     if wahl == KEIN:
@@ -214,8 +226,8 @@ async def paperless_pdf(hass: HomeAssistant, zugang: dict[str, Any], dok_id: int
         async with session.get(url, headers=_kopf(zugang, json=False)) as antwort:
             if antwort.status >= 400:
                 raise QuellenFehler(f"Paperless: Datei {dok_id} nicht abrufbar ({antwort.status}).")
-            daten = await antwort.content.read(MAX_DATEI_BYTES + 1)
-    if len(daten) > MAX_DATEI_BYTES or not daten.lstrip()[:5].startswith(b"%PDF"):
+            daten = await _ganz_lesen(antwort)
+    if not daten or b"%PDF" not in daten[:1024]:
         return None
     return daten
 
@@ -365,7 +377,7 @@ async def webdav_ordner_finden(hass: HomeAssistant, zugang: dict[str, Any], max_
     return gefunden[:12]
 
 
-async def webdav_laden(hass: HomeAssistant, zugang: dict[str, Any], pfad: str) -> bytes:
+async def webdav_laden(hass: HomeAssistant, zugang: dict[str, Any], pfad: str) -> bytes | None:
     import aiohttp  # noqa: PLC0415
 
     session = async_get_clientsession(hass, verify_ssl=zugang["ssl"])
@@ -375,7 +387,7 @@ async def webdav_laden(hass: HomeAssistant, zugang: dict[str, Any], pfad: str) -
         async with session.get(url, auth=aiohttp.BasicAuth(zugang["user"], zugang["pw"])) as antwort:
             if antwort.status >= 400:
                 raise QuellenFehler(f"WebDAV: {pfad} nicht lesbar ({antwort.status}).")
-            return await antwort.content.read(MAX_DATEI_BYTES + 1)
+            return await _ganz_lesen(antwort)
 
 
 # ---------------------------------------------------------------- Mails (IMAP)
@@ -417,6 +429,16 @@ def _text(nachricht: Any) -> str:
     return re.sub(r"[ \t]+", " ", "\n".join(texte)).strip()
 
 
+def _gmail_suche(verbindung: Any, ausdruck: str) -> tuple[Any, Any]:
+    """Gmail-Suche (X-GM-RAW); Umlaute gehen als UTF-8-Literal, sonst lehnt imaplib sie ab."""
+    try:
+        ausdruck.encode("ascii")
+    except UnicodeEncodeError:
+        verbindung.literal = ausdruck.encode("utf-8")
+        return verbindung.uid("SEARCH", "CHARSET", "UTF-8", "X-GM-RAW")
+    return verbindung.uid("SEARCH", "X-GM-RAW", '"' + ausdruck + '"')
+
+
 def _oder(schluessel: list[list[str]]) -> list[str]:
     """IMAP-Suche: Schlüssel mit OR verbinden (Präfixschreibweise)."""
     if not schluessel:
@@ -453,17 +475,17 @@ def mails_holen(zugang: dict[str, Any], domains: list[str], bekannte: list[str],
         if art == "kommunikation":
             if gmail:
                 teile = " ".join(f"from:{d} to:{d}" for d in domains)
-                _typ, daten = verbindung.uid("SEARCH", "X-GM-RAW", '"{' + teile + '}"')
+                _typ, daten = _gmail_suche(verbindung, "{" + teile + "}")
             else:
                 schluessel = [[feld, f'"{d}"'] for d in domains for feld in ("FROM", "TO")]
                 ausdruck = _oder(schluessel)
                 _typ, daten = verbindung.uid("SEARCH", None, *ausdruck) if ausdruck else ("OK", [b""])
         else:
             if gmail:
-                _typ, daten = verbindung.uid(
-                    "SEARCH", "X-GM-RAW", '"has:attachment filename:pdf {leistungsauskunft patientenquittung '
-                    'medikationsliste leistungsdaten arbeitsunfähigkeitsbescheinigung krankmeldung '
-                    'filename:erhaltene filename:leistungsdaten filename:medikationsliste}"')
+                _typ, daten = _gmail_suche(
+                    verbindung, "has:attachment filename:pdf {leistungsauskunft patientenquittung medikationsliste "
+                    "leistungsdaten arbeitsunfähigkeitsbescheinigung krankmeldung filename:erhaltene "
+                    "filename:leistungsdaten filename:medikationsliste}")
             else:
                 _typ, daten = verbindung.uid("SEARCH", None, "OR", "SUBJECT", '"Leistungsauskunft"', "SUBJECT",
                                              '"Krankmeldung"')
