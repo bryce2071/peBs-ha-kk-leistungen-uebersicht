@@ -482,6 +482,7 @@ class KKLeistungen:
                 continue
             p = self._person_fuer(k, d, personen)
             stand = (d.get("kopf") or {}).get("datenstand") or d.get("datum") or ""
+            zr = ((d.get("kopf") or {}).get("zeitraum") or {}) if d.get("art") == "leistungsauskunft" else {}
             aus = k in aus_dok
             dokumente_liste.append({
                 "key": k, "titel": d.get("titel"), "quelle": d.get("quelle"), "art": d.get("art"),
@@ -495,7 +496,8 @@ class KKLeistungen:
             if aus:
                 continue
             for z in d.get("zeilen") or []:
-                zeilen.append({**z, "person": p, "dok": k, "dok_stand": stand})
+                zeilen.append({**z, "person": p, "dok": k, "dok_stand": stand, "dok_von": zr.get("von"),
+                               "dok_bis": zr.get("bis")})
             for i, kmel in enumerate(d.get("krankmeldungen") or []):
                 km.append({**kmel, "person": p, "id": f"{k}#{i}", "dok": k, "url": d.get("url"),
                            "titel": d.get("titel")})

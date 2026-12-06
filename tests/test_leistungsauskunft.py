@@ -175,10 +175,12 @@ def test_positionen_info_mit_formularen_ohne_inhalte():
 
 
 def test_position_bei_zellen_auf_gleicher_grundlinie():
-    """pypdf (bis Version 6) merkt sich bei Textblöcken auf derselben Grundlinie die falsche Position – durch das
-    Trennen an jeder neu gesetzten Position stimmt sie."""
-    seiten = pdf_lesen.seiten(beispiele.leistungsauskunft_pdf("zellen"))
-    assert sum(s["getrennt"] for s in seiten) > 100
+    """pypdf (bis Version 6) merkt sich bei Textblöcken auf derselben Grundlinie die falsche Position – sie wird
+    beim ersten Textbefehl jedes Stücks genommen (auch beim getrennten Lesen)."""
+    pdf = beispiele.leistungsauskunft_pdf("zellen")
+    assert sum(s["getrennt"] for s in pdf_lesen.seiten(pdf, trennen=True)) > 100
+    seiten = pdf_lesen.seiten(pdf)
+    assert sum(s["getrennt"] for s in seiten) == 0
     kopf = next(z for s in seiten for z in pdf_lesen.zeilen(s["teile"]) if z["text"].startswith("Zeitraum"))
     assert [round(t["x"]) for t in kopf["teile"]] == [64, 159, 370, 581]
     assert all(t["x"] > 1 for s in seiten for t in s["teile"])
@@ -215,4 +217,14 @@ def test_einzeln_gesetzte_zeichen_bleiben_zusammen():
     c.showPage()
     c.save()
     seite = pdf_lesen.seiten(puffer.getvalue())[0]
-    assert seite["getrennt"] == 0 and [t["t"] for t in seite["teile"]] == ["Beispielwort und mehr"]
+    # ein Stück; wie pypdf die Leerzeichen setzt, hängt von seiner Version ab
+    assert seite["getrennt"] == 0 and [t["t"].replace(" ", "") for t in seite["teile"]] == ["Beispielwortundmehr"]
+
+
+def test_gesperrte_ueberschrift_wird_erkannt():
+    """Einzeln gesetzte Buchstaben der Überschrift: das Dokument wird trotzdem als Leistungsauskunft erkannt."""
+    pdf = beispiele.leistungsauskunft_pdf(titel_einzeln=True)
+    erg = erkennen.lesen(pdf, None, {"titel": "Erhaltene Leistungen"}, HEUTE)
+    assert erg["art"] == "leistungsauskunft" and erg["statistik"]["weg"] == "positionen"
+    assert _nach_bereich(erg["zeilen"]) == {"krankenhaus": 1, "zahn": 3, "ambulant": 8, "arznei": 8, "hilfsmittel": 2}
+    assert la.ist_leistungsauskunft("L E I S T U N G S A U S K U N F T\nVersichertennummer: X123456789")

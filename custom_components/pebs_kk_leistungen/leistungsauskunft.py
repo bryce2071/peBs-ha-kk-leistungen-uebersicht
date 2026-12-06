@@ -60,8 +60,9 @@ _DATUM_ANFANG = re.compile(r"^\d{1,2}\.\d{1,2}\.\d{4}")
 
 
 def ist_leistungsauskunft(text: str) -> bool:
-    kopf = (text or "")[:4000]
-    return bool(KENNUNG.search(kopf)) and ("Versichertennummer" in kopf or "Leistungsbereiche" in kopf)
+    # ohne Leerzeichen vergleichen: gesperrt gesetzte Überschriften kommen als „LE IS TU N G S …“ an
+    kopf = re.sub(r"\s+", "", (text or "")[:4000])
+    return "LEISTUNGSAUSKUNFT" in kopf and ("Versichertennummer" in kopf or "Leistungsbereiche" in kopf)
 
 
 def kopf_lesen(text: str) -> dict[str, Any]:
@@ -125,7 +126,7 @@ def aus_seiten(seiten: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict
             text = zeile["text"]
             if not text:
                 continue
-            if zeile["y"] < hoehe * 0.13 and KENNUNG.fullmatch(text):
+            if zeile["y"] < hoehe * 0.13 and KENNUNG.fullmatch(text.replace(" ", "")):
                 continue
             if zeile["y"] > hoehe * 0.85 and _FUSS.search(text):
                 continue
@@ -521,7 +522,7 @@ def aus_text(text: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     aktuell: dict[str, Any] | None = None
     for roh in (text or "").splitlines():
         z = re.sub(r"\s+", " ", roh).strip()
-        if not z or KENNUNG.fullmatch(z) or _FUSS.search(z):
+        if not z or KENNUNG.fullmatch(z.replace(" ", "")) or _FUSS.search(z):
             continue
         neu = bereich_titel(z)
         if neu:

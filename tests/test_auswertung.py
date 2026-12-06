@@ -123,3 +123,27 @@ def test_krankheitsfaelle_nur_je_person():
     faelle = {(f["person"], f["von"], f["bis"]) for f in erg["faelle"]}
     assert faelle == {("p1", "2026-03-02", "2026-03-10"), ("p2", "2026-03-09", "2026-03-13")}
     assert erg["gesamt"]["faelle"] == 2 and erg["gesamt"]["tage"] == 5 + 5 + 2
+
+
+def test_kategorie_ohne_diagnosetext():
+    assert auswertung._kategorie_name(["", " "], "I10") == "I10"
+    assert auswertung._kategorie_name(["Essentielle Hypertonie: Ohne Angabe", ""], "I10") == "Essentielle Hypertonie"
+
+
+def test_zeilen_nach_abdeckung_der_auskuenfte():
+    def zeile(dok, stand, von, bis, datum, unsicher=False):
+        z = {"bereich": "ambulant", "quelle_art": "leistungsauskunft", "person": P, "dok": dok, "dok_stand": stand,
+             "dok_von": von, "dok_bis": bis, "datum": datum, "von": datum}
+        return {**z, "unsicher": True} if unsicher else z
+
+    neu = [zeile("la26", "2026-04-01", "2016-01-01", "2026-04-01", d) for d in ("2016-05-01", "2025-12-01")]
+    kopie = [zeile("la26b", "2026-04-01", "2016-01-01", "2026-04-01", "2016-05-02")]  # anders gelesenes Doppel
+    alt = [zeile("la25", "2025-04-01", "2015-01-01", "2025-04-01", d) for d in ("2015-03-01", "2020-01-01")]
+    behalten = auswertung._nach_abdeckung(neu + kopie + alt)
+    assert sorted((z["dok"], z["datum"]) for z in behalten) == [
+        ("la25", "2015-03-01"), ("la26", "2016-05-01"), ("la26", "2025-12-01")]
+    # ist die neueste nur über den Text gelesen, gilt für ihren Zeitraum zuerst die sicher gelesene ältere
+    unsicher = [zeile("la26", "2026-04-01", "2016-01-01", "2026-04-01", d, True) for d in ("2016-05-01", "2025-12-01")]
+    behalten = auswertung._nach_abdeckung(unsicher + alt)
+    assert sorted((z["dok"], z["datum"]) for z in behalten) == [
+        ("la25", "2015-03-01"), ("la25", "2020-01-01"), ("la26", "2025-12-01")]

@@ -85,3 +85,8 @@ def test_person_und_kvnr():
     assert zellen.kvnr_maske("X123456789") == "X1…789"
     assert zellen.person_schluessel("X123456789", "egal") == zellen.person_schluessel("X123456789", None)
     assert zellen.name_umdrehen("Muster, Max") == "Max Muster"
+
+
+def test_arzneimittelname_ohne_reste_davor():
+    assert zellen.arzneimittel("1.0) RAMIPRIL BEISPIEL 5MG (07654321, 2)") == [
+        {"name": "RAMIPRIL BEISPIEL 5MG", "pzn": "07654321", "n": 2}]

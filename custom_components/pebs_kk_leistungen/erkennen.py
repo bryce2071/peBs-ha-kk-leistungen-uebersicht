@@ -50,13 +50,26 @@ def lesen(pdf: bytes | None, text: str | None, meta: dict[str, Any], heute: str)
         ergebnis["kopf"] = leistungsauskunft.kopf_lesen(voll)
         zeilen, stat = [], {}
         info = None
+        text_zeilen, text_stat = leistungsauskunft.aus_text(text if (text or "").strip() else voll)
+        abgleich = None
         if seiten:
             zeilen, stat = leistungsauskunft.aus_seiten(seiten)
             if stat.get("zusammengezogen", 0) > 3 and len(zeilen) < 3:
                 zeilen = []
             info = leistungsauskunft.positionen_info(seiten)
-        text_zeilen, text_stat = leistungsauskunft.aus_text(text if (text or "").strip() else voll)
-        abgleich = leistungsauskunft.abgleich(zeilen, text_zeilen) if zeilen else None
+            abgleich = leistungsauskunft.abgleich(zeilen, text_zeilen) if zeilen else None
+            if _zellen_fliessen(zeilen, stat, abgleich):
+                # zweiter Versuch: Text an jeder neu gesetzten Position trennen; das bessere Ergebnis gilt
+                try:
+                    g_zeilen, g_stat = leistungsauskunft.aus_seiten(pdf_lesen.seiten(pdf, trennen=True))
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.debug("Getrenntes Lesen fehlgeschlagen: %s", err)
+                    g_zeilen, g_stat = [], {}
+                g_abgleich = leistungsauskunft.abgleich(g_zeilen, text_zeilen) if g_zeilen else None
+                stat["getrennt_versucht"] = len(g_zeilen)
+                if _besser(g_zeilen, g_stat, g_abgleich, zeilen, stat, abgleich):
+                    zeilen, stat, abgleich = g_zeilen, {**g_stat, "getrennt_versucht": len(g_zeilen),
+                                                        "getrennt_gewaehlt": True}, g_abgleich
         if not zeilen or (abgleich and not abgleich["passt"]):
             pos_stat = stat
             zeilen, stat = text_zeilen, text_stat
@@ -104,6 +117,32 @@ def lesen(pdf: bytes | None, text: str | None, meta: dict[str, Any], heute: str)
     return ergebnis
 
 
+def _ueberlang_anteil(stat: dict[str, Any]) -> float:
+    aufbau = (stat or {}).get("aufbau") or {}
+    teile = sum(a.get("teile", 0) for a in aufbau.values())
+    return sum(a.get("ueberlang", 0) for a in aufbau.values()) / teile if teile else 0.0
+
+
+def _zellen_fliessen(zeilen: list[dict[str, Any]], stat: dict[str, Any], abgleich: dict[str, Any] | None) -> bool:
+    """Hinweise darauf, dass Zellen über Spaltengrenzen hinweg in einem Stück stehen."""
+    return (not zeilen or (abgleich is not None and not abgleich["passt"]) or stat.get("zusammengezogen", 0) > 0
+            or _ueberlang_anteil(stat) > 0.03)
+
+
+def _besser(neu: list[dict[str, Any]], neu_stat: dict[str, Any], neu_abgleich: dict[str, Any] | None,
+            alt: list[dict[str, Any]], alt_stat: dict[str, Any], alt_abgleich: dict[str, Any] | None) -> bool:
+    if not neu:
+        return False
+    if not alt:
+        return True
+    if (neu_abgleich or {}).get("passt") != (alt_abgleich or {}).get("passt"):
+        return bool((neu_abgleich or {}).get("passt"))
+    g_neu, g_alt = (neu_abgleich or {}).get("gemeinsam", 0), (alt_abgleich or {}).get("gemeinsam", 0)
+    if g_neu != g_alt:
+        return g_neu > g_alt
+    return _ueberlang_anteil(neu_stat) < _ueberlang_anteil(alt_stat) - 0.01
+
+
 def statistik_ohne_inhalt(ergebnis: dict[str, Any]) -> dict[str, Any]:
     """Zählwerte zum Prüfen des Auslesens – ohne Namen, Diagnosen oder Medikamente."""
     zeilen = ergebnis.get("zeilen") or []
@@ -141,5 +180,7 @@ def statistik_ohne_inhalt(ergebnis: dict[str, Any]) -> dict[str, Any]:
             "kopf_ergaenzt": (ergebnis.get("statistik") or {}).get("kopf_ergaenzt"),
             "positionen_verworfen": (ergebnis.get("statistik") or {}).get("positionen_verworfen"),
             "kopf_ausgerichtet": (ergebnis.get("statistik") or {}).get("kopf_ausgerichtet"),
+            "getrennt_versucht": (ergebnis.get("statistik") or {}).get("getrennt_versucht"),
+            "getrennt_gewaehlt": (ergebnis.get("statistik") or {}).get("getrennt_gewaehlt"),
             "aufbau": (ergebnis.get("statistik") or {}).get("aufbau"),
             "zeitraum": (ergebnis.get("kopf") or {}).get("zeitraum")}

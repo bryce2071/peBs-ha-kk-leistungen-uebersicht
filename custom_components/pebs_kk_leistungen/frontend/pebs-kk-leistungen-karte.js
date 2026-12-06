@@ -5,7 +5,7 @@
  * Tooltip und Tabellenansicht zu jedem Diagramm.
  * Optionen: tab (Start-Reiter), person (Schlüssel oder person.xyz), titel.
  */
-const VERSION = "1.0.7";
+const VERSION = "1.0.8";
 const DOMAIN = "pebs_kk_leistungen";
 const STATUS_SENSOR = "sensor.pebs_kk_status";
 

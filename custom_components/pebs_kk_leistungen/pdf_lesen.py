@@ -289,8 +289,13 @@ def _stuecke_trennen(seite: Any) -> int:
     return zahl
 
 
-def seiten(daten: bytes, max_seiten: int = MAX_SEITEN) -> list[dict[str, Any]]:
-    """Je Seite Breite, Höhe und Textstücke {x, y (von oben), t, h}, sortiert nach Zeile und Spalte."""
+def seiten(daten: bytes, max_seiten: int = MAX_SEITEN, trennen: bool = False) -> list[dict[str, Any]]:
+    """Je Seite Breite, Höhe und Textstücke {x, y (von oben), t, h}, sortiert nach Zeile und Spalte.
+
+    trennen: Text an jeder neu gesetzten Position in ein eigenes Stück trennen (für Tabellen, deren Zellen sonst
+    zusammenfließen). Nicht für das Erkennen des Dokuments – Überschriften mit einzeln gesetzten Buchstaben oder
+    Wörtern würden dabei zerfallen.
+    """
     leser = _leser(daten)
     aus: list[dict[str, Any]] = []
     for nr, seite in enumerate(leser.pages[:max_seiten], 1):
@@ -302,7 +307,7 @@ def seiten(daten: bytes, max_seiten: int = MAX_SEITEN) -> list[dict[str, Any]]:
         box = seite.mediabox
         breite, hoehe = float(box.width), float(box.height)
         b = _Besucher(seite, hoehe, float(box.left), float(box.bottom))
-        b.getrennt = _stuecke_trennen(seite)
+        b.getrennt = _stuecke_trennen(seite) if trennen else 0
         try:
             seite.extract_text(visitor_text=b.text, visitor_operand_before=b.vorher, visitor_operand_after=b.nachher)
         except Exception as err:  # noqa: BLE001

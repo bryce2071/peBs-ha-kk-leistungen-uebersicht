@@ -261,10 +261,15 @@ def kh_leistungen(text: str | None) -> list[dict[str, Any]]:
     return aus
 
 
+_NAME_ANFANG = re.compile(r"^[^A-Za-zÄÖÜäöü]+")
+
+
 def arzneimittel(text: str | None) -> list[dict[str, Any]]:
     aus = []
     for m in _ARZNEI.finditer(text or ""):
         name = re.sub(r"\s+", " ", m.group(1)).strip(" ,")
+        # Reste der vorigen Angabe („1.0) …“) gehören nicht zum Namen
+        name = _NAME_ANFANG.sub("", name)
         aus.append({"name": name, "pzn": m.group(2).zfill(8), "n": zahl(m.group(3)) or 1})
     return aus
 

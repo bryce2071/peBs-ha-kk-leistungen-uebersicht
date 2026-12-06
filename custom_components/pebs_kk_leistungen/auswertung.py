@@ -8,6 +8,7 @@ Krankmeldungen mit Krankheitstagen, Kommunikation, Hinweise und die Daten für d
 from __future__ import annotations
 
 import copy
+import re
 import statistics
 from collections import Counter, defaultdict
 from datetime import date, timedelta
@@ -45,6 +46,29 @@ def _kern(z: dict[str, Any]) -> tuple:
     return (z.get("person"), b, z.get("von"), z.get("bis"), e)
 
 
+def _nach_abdeckung(la: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Jede Leistungsauskunft enthält alle Leistungen ihres Zeitraums („von … bis“). Zeilen einer Auskunft zählen nur
+    dort, wo keine bessere Auskunft derselben Person den Tag abdeckt – so bleiben aus älteren oder schlechter
+    lesbaren Auskünften nur Zeilen außerhalb, und unterschiedlich gelesene Doppel fallen weg.
+    Reihenfolge: über Positionen gelesen vor „unsicher“, dann neuester Datenstand, dann mehr Zeilen.
+    Ohne Angabe des Zeitraums (ältere Daten) bleibt alles wie bisher."""
+    dokumente: dict[tuple, dict[str, Any]] = {}
+    for z in la:
+        d = dokumente.setdefault((z.get("person"), z.get("dok")), {
+            "stand": z.get("dok_stand") or "", "von": z.get("dok_von"), "bis": z.get("dok_bis"), "n": 0, "sicher": 0})
+        d["n"] += 1
+        d["sicher"] += 0 if z.get("unsicher") else 1
+    abgedeckt: dict[Any, list[tuple[str, str]]] = defaultdict(list)
+    vorher: dict[tuple, list[tuple[str, str]]] = {}
+    for (person, dok), d in sorted(dokumente.items(), key=lambda kv: (
+            kv[1]["sicher"] * 2 >= kv[1]["n"], kv[1]["stand"], kv[1]["n"]), reverse=True):
+        vorher[(person, dok)] = list(abgedeckt[person])
+        if d["von"] and d["bis"]:
+            abgedeckt[person].append((d["von"], d["bis"]))
+    return [z for z in la if not any(von <= (z.get("datum") or "") <= bis
+                                     for von, bis in vorher.get((z.get("person"), z.get("dok")), []))]
+
+
 def zusammenfuehren(zeilen: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Doppelte Zeilen aus mehreren Jahres-Auskünften entfernen (neueste gewinnt); Kosten aus der Patientenquittung
     und Wirkstoff/Dosierung aus der Medikationsliste an passende Zeilen hängen."""
@@ -53,6 +77,7 @@ def zusammenfuehren(zeilen: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ml = [z for z in zeilen if z.get("quelle_art") == "medikationsliste"]
     rest = [z for z in zeilen if z.get("quelle_art") not in ("leistungsauskunft", "patientenquittung",
                                                              "medikationsliste")]
+    la = _nach_abdeckung(la)
     beste: dict[tuple, dict[str, Any]] = {}
     for z in sorted(la, key=lambda z: (z.get("dok_stand") or "", z.get("unsicher") is not True)):
         beste[_kern(z)] = z
@@ -175,8 +200,9 @@ def _mittel_info(m: dict[str, Any], eingaben: dict[str, Any]) -> dict[str, Any]:
     if info:
         key = "w:" + info["wirkstoff"].lower()
     else:
-        erstes = (m.get("wirkstoff") or m.get("name") or "?").split(" ")[0]
-        key = "n:" + wissen.normalisieren(erstes)
+        woerter = (m.get("wirkstoff") or m.get("name") or "").split()
+        erstes = next((w for w in woerter if re.search(r"[A-Za-zÄÖÜäöü]{2}", w)), "")
+        key = "n:" + wissen.normalisieren(erstes) if erstes else "p:" + (m.get("pzn") or "?")
     eigen = (eingaben.get("medikamente") or {}).get(key) or {}
     return {"key": key, "info": info, "eigen": eigen}
 
@@ -359,11 +385,11 @@ def _phasen_wechsel(werte: list[tuple[str, float, dict[str, Any]]], einheit: str
 # ---------------------------------------------------------------- Erkrankungen
 
 def _kategorie_name(texte: list[str], icd3: str) -> str:
-    if not texte:
-        return icd3
-    vorne = Counter(t.split(":")[0].strip() for t in texte if t)
+    vorne = Counter(t.split(":")[0].strip() for t in texte if t and t.strip())
+    if not vorne:
+        return icd3  # nur Codes ohne Text
     name, _n = vorne.most_common(1)[0]
-    return name or texte[0]
+    return name or icd3
 
 
 def erkrankungen_bilden(zeilen: list[dict[str, Any]], medikamente: list[dict[str, Any]], datenstand: str,

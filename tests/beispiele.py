@@ -112,7 +112,7 @@ SECTIONEN = [
 ]
 
 
-def leistungsauskunft_pdf(stil: str = "spalten", kopf: str = "gleich") -> bytes:
+def leistungsauskunft_pdf(stil: str = "spalten", kopf: str = "gleich", titel_einzeln: bool = False) -> bytes:
     """PDF im Aufbau der DAK-Leistungsauskunft.
 
     stil: „spalten“ (wie das Original, Spalte für Spalte geschrieben), „zeilen“ (Zeile für Zeile in einem
@@ -122,6 +122,7 @@ def leistungsauskunft_pdf(stil: str = "spalten", kopf: str = "gleich") -> bytes:
     kopf: „gleich“ (alle Spaltenköpfe auf einer Höhe), „versetzt“ (Beschriftung der ersten Spalte eine halbe
     Zeile tiefer, die übrigen mit einer zweiten Zeile darunter und einem Zusatz rechts daneben) oder „eingerueckt“
     (Beschriftungen acht Punkt rechts vom Anfang der Daten).
+    titel_einzeln: die Überschrift „LEISTUNGSAUSKUNFT“ Buchstabe für Buchstabe gesetzt (gesperrt).
     """
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.pdfgen import canvas
@@ -211,19 +212,26 @@ def leistungsauskunft_pdf(stil: str = "spalten", kopf: str = "gleich") -> bytes:
                 # „BT /F1 8 Tf … x y Tm (…) Tj ET“ – ohne den Sprung zum Ursprung, den reportlab sonst voranstellt
                 c._code.append(to.getCode().replace("BT 1 0 0 1 0 0 Tm ", "BT ", 1))
         else:
-            _text_schreiben(c, s, breite, hoehe, stil)
+            _text_schreiben(c, s, breite, hoehe, stil, titel_einzeln)
         c.showPage()
     c.save()
     return puffer.getvalue()
 
 
-def _text_schreiben(c, eintraege, breite: float, hoehe: float, stil: str) -> None:
+def _text_schreiben(c, eintraege, breite: float, hoehe: float, stil: str, titel_einzeln: bool = False) -> None:
     reihe = sorted(eintraege, key=(lambda e: (e[1], e[0])) if stil == "zeilen" else (lambda e: (round(e[0]), e[1])))
     to = c.beginText(0, 0)
     to.setFont("Helvetica", 8)
     lx = ly = 0.0
     for xp, yp, t, _g in reihe:
         nx, ny = xp / 100 * breite, hoehe - yp / 100 * hoehe
+        if titel_einzeln and t == "LEISTUNGSAUSKUNFT":
+            for zeichen in t:  # gesperrt: jeder Buchstabe mit eigener Position
+                to.moveCursor(nx - lx, ly - ny)
+                to.textOut(zeichen)
+                lx, ly = nx, ny
+                nx += c.stringWidth(zeichen, "Helvetica", 8) + 0.4
+            continue
         to.moveCursor(nx - lx, ly - ny)
         to.textOut(t)
         lx, ly = nx, ny
