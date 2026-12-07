@@ -5,7 +5,7 @@
  * Tooltip und Tabellenansicht zu jedem Diagramm.
  * Optionen: tab (Start-Reiter), person (Schlüssel oder person.xyz), titel.
  */
-const VERSION = "1.1.0";
+const VERSION = "1.2.0";
 const DOMAIN = "pebs_kk_leistungen";
 const STATUS_SENSOR = "sensor.pebs_kk_status";
 
@@ -276,7 +276,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
   _hilfeAllgemein() {
     return this._hilfe("allgemein", "Wichtig zu wissen", [
       "<b>Sachliche Auswertung</b> der Abrechnungsdaten der Krankenkasse – keine ärztliche Beratung. Diagnosen stammen aus der Abrechnung der Praxen und können ungenau sein; maßgeblich sind Arzt, Apotheke und Kasse.",
-      "Die Leistungsauskunft gibt es als PDF in der ePA-App der Kasse; sie wird einmal im Jahr aktualisiert und reicht bis zu 10 Jahre zurück. Hier hochladen, in Paperless oder im Drive-Ordner ablegen oder ans verbundene Postfach schicken – „Aktualisieren“ durchsucht alle Quellen.",
+      `Die Leistungsauskunft gibt es als PDF in der ePA-App der Kasse; sie wird einmal im Jahr aktualisiert und reicht bis zu 10 Jahre zurück. ${this._assistentDa() ? "Über „Hochladen“ (peBs Assistent)" : "Hier"} hochladen, in Paperless oder im Drive-Ordner ablegen oder ans verbundene Postfach schicken – „Aktualisieren“ durchsucht alle Quellen.`,
       "Mehrere Auskünfte werden zusammengeführt und doppelte Zeilen entfernt; für jeden Tag zählt die beste Auskunft. Erkannt werden auch Patientenquittung, Medikationsliste, Krankmeldungen und Schreiben der Kasse.",
       "Die Integration liest nur – Paperless, Drive und Mails, ohne Markierungen zu ändern. Einzige Ausnahme ist „an Paperless senden“ auf Knopfdruck. Zugangsdaten speichert sie nicht.",
       "Gesundheitsdaten: Standardmäßig sehen nur Administratoren die Daten in dieser Karte. Sensoren und Kalender zeigen dann nur Daten und Zahlen – keine Namen von Medikamenten, Ärzten oder Diagnosen. Versichertennummern stehen nur gekürzt da.",
@@ -331,7 +331,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
         "Filter nach Richtung, Grund, Weg und Jahr, dazu ein Textfilter; „Eintrag hinzufügen“ für Telefonate oder Gespräche.",
       ],
       dokumente: [
-        "Hochladen per Ziehen und Ablegen oder „Datei wählen“; die Person wird erkannt oder gewählt.",
+        this._assistentDa() ? "Hochladen läuft über den peBs Assistent („Hochladen“ springt dorthin, mit Link zurück): Nach der Texterkennung bekommt diese Integration die Datei sofort. Die Person wird erkannt; falsch erkannt? Unten am Dokument zuordnen." : "Hochladen per Ziehen und Ablegen oder „Datei wählen“; die Person wird erkannt oder gewählt.",
         "Die Quellen (Ordner, Paperless, Synology Drive, Postfach) stehen mit ihrem Stand da. Je Dokument siehst du, was erkannt wurde, und kannst es einer Person zuordnen oder entfernen.",
         "Hochgeladene Dateien schickt „an Paperless“ auf Wunsch zusätzlich dorthin.",
       ],
@@ -420,8 +420,41 @@ class PebsKKLeistungenKarte extends HTMLElement {
     const input = zone.querySelector("input[type=file]");
     zone.addEventListener("dragover", (ev) => { ev.preventDefault(); zone.classList.add("ueber"); });
     zone.addEventListener("dragleave", () => zone.classList.remove("ueber"));
-    zone.addEventListener("drop", (ev) => { ev.preventDefault(); zone.classList.remove("ueber"); this._hochladen([...(ev.dataTransfer?.files || [])]); });
+    zone.addEventListener("drop", (ev) => {
+      ev.preventDefault();
+      zone.classList.remove("ueber");
+      const dateien = [...(ev.dataTransfer?.files || [])];
+      if (this._assistentDa()) this._zumAssistenten(dateien);
+      else this._hochladen(dateien);
+    });
     input?.addEventListener("change", () => this._hochladen([...(input.files || [])]));
+  }
+
+  /* peBs Assistent eingerichtet und seine Karte geladen? Dann wird dort hochgeladen (zentraler Posteingang). */
+  _assistentDa() {
+    return !this._assistentAus && !!(window.pebsAssistent && this._hass?.services?.pebs_assistent);
+  }
+
+  /* In den Upload des Assistenten springen (mit Link zurück); abgelegte Dateien gehen mit. Geht das nicht (keine
+     Karte des Assistenten auf einem Dashboard, nicht freigegeben), bleibt es beim eigenen Upload. */
+  async _zumAssistenten(dateien = []) {
+    let ok = false;
+    try {
+      ok = await window.pebsAssistent.oeffnen(this._hass, {
+        ansicht: "hochladen", ziel: "krankenkasse", titel: "Unterlagen der Krankenkasse hochladen",
+        zurueck: location.pathname + location.search, zurueckText: "Zurück zu den Krankenkassenleistungen",
+        herkunft: "Krankenkassenleistungen", dateien,
+      });
+    } catch (_err) {
+      ok = false;
+    }
+    if (ok) return;
+    this._assistentAus = true;
+    this._meldung("peBs Assistent nicht erreichbar – hier hochladen.");
+    this._tab = "dokumente";
+    this._render();
+    this.shadowRoot.querySelector(".ablage")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (dateien.length) this._hochladen(dateien);
   }
 
   async _hochladen(dateien) {
@@ -461,7 +494,10 @@ class PebsKKLeistungenKarte extends HTMLElement {
       el.classList.remove("dreht");
       return;
     }
-    if (a === "zu-hochladen") { this._tab = "dokumente"; this._render(); this.shadowRoot.querySelector(".ablage")?.scrollIntoView({ behavior: "smooth", block: "center" }); return; }
+    if (a === "zu-hochladen") {
+      if (this._assistentDa()) { this._zumAssistenten(); return; }
+      this._tab = "dokumente"; this._render(); this.shadowRoot.querySelector(".ablage")?.scrollIntoView({ behavior: "smooth", block: "center" }); return;
+    }
     if (a === "suche-leeren") { this._suche = ""; this._render(); return; }
     if (a === "aufklappen") { if (this._offen.has(id)) this._offen.delete(id); else this._offen.add(id); this._render(); return; }
     if (a === "mehr") { this._filter.seiten += 1; this._render(); return; }
@@ -1508,10 +1544,16 @@ class PebsKKLeistungenKarte extends HTMLElement {
             <button class="link" data-aktion="dok-aus" data-dok="${esc(x.key)}" data-wert="${x.ausgeblendet ? "0" : "1"}"><ha-icon icon="${x.ausgeblendet ? "mdi:eye-outline" : "mdi:eye-off-outline"}"></ha-icon> ${x.ausgeblendet ? "einblenden" : "nicht auswerten"}</button></div>
         </div></div>`;
     }).join("");
-    return `<section class="ablage"><ha-icon icon="mdi:cloud-upload-outline"></ha-icon>
+    const ablage = this._assistentDa()
+      ? `<section class="ablage"><ha-icon icon="mdi:cloud-upload-outline"></ha-icon>
+        <div><b>Hochladen über den peBs Assistent</b><div class="klein">Leistungsauskunft, Patientenquittung, Medikationsliste oder Krankmeldung (AU) – hierher ziehen oder „Hochladen“. Der Assistent legt die Datei in Paperless ab und gibt sie nach der Texterkennung sofort hierher weiter; die Person wird erkannt (sonst unten am Dokument zuordnen). Ein Link führt zurück.</div></div>
+        <div class="ablage-knoepfe"><button class="knopf" data-aktion="zu-hochladen"><ha-icon icon="mdi:file-upload-outline"></ha-icon><span>Hochladen</span></button></div>
+        <div class="hochgeladen klein"></div></section>`
+      : `<section class="ablage"><ha-icon icon="mdi:cloud-upload-outline"></ha-icon>
         <div><b>PDF hierher ziehen oder auswählen</b><div class="klein">Leistungsauskunft, Patientenquittung, Medikationsliste oder Krankmeldung (AU). Die Datei wird im Home-Assistant-Ordner „${esc((e.ordner || "").split("/").pop() || "pebs_kk_leistungen")}“ gespeichert und sofort ausgewertet.</div></div>
         <div class="ablage-knoepfe">${this._personAuswahl("hochladen_person", "", "Person automatisch erkennen")}<label class="knopf"><ha-icon icon="mdi:file-upload-outline"></ha-icon><span>Datei wählen</span><input type="file" accept=".pdf,application/pdf,.txt" multiple hidden></label></div>
-        <div class="hochgeladen klein"></div></section>
+        <div class="hochgeladen klein"></div></section>`;
+    return `${ablage}
       <details class="anleitung"><summary>Woher bekomme ich die Leistungsauskunft?</summary>
         <ol class="klein-liste"><li>Die App der elektronischen Patientenakte (ePA) der Krankenkasse öffnen.</li><li>Unter den Dokumenten die Leistungsauskunft bzw. „Abrechnungsdaten der Krankenkasse“ öffnen – sie wird einmal im Jahr aktualisiert und reicht bis zu 10 Jahre zurück.</li><li>Als PDF speichern oder teilen – dann hier hochladen, in Paperless ablegen oder per Mail an das verbundene Postfach schicken.</li><li>Die Medikationsliste (E-Rezepte der letzten Monate) lässt sich ebenso als PDF exportieren; sie ergänzt Wirkstoff und Dosierung. Eine Patientenquittung mit Kosten gibt es auf Antrag bei der Kasse.</li></ol>
         ${this._quelle("dak_la")}${this._quelle("vz_abrechnung")}</details>
