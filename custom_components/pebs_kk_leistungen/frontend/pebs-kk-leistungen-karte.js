@@ -5,7 +5,7 @@
  * Tooltip und Tabellenansicht zu jedem Diagramm.
  * Optionen: tab (Start-Reiter), person (Schlüssel oder person.xyz), titel.
  */
-const VERSION = "1.0.9";
+const VERSION = "1.1.0";
 const DOMAIN = "pebs_kk_leistungen";
 const STATUS_SENSOR = "sensor.pebs_kk_status";
 
@@ -242,16 +242,105 @@ class PebsKKLeistungenKarte extends HTMLElement {
           </div>
         </div>
         ${chips}
+        ${d && !this._fehler ? this._hilfeAllgemein() : ""}
         <div class="suchzeile"><ha-icon icon="mdi:magnify"></ha-icon><input type="search" class="suche" data-fokus="suche" placeholder="Suchen: Medikament, Diagnose, Arzt, ICD-Code, Datum …" value="${esc(this._suche)}">${this._suche ? `<button class="x" data-aktion="suche-leeren" title="Suche leeren"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}</div>
         <div class="suchergebnis">${this._suche ? this._suchergebnis() : ""}</div>
         <nav class="tabs">${tabs}</nav>
         <div class="meldung" hidden></div>
-        <div class="inhalt">${inhalt}</div>
+        <div class="inhalt">${d && !this._fehler ? this._hilfeTab(this._tab) : ""}${inhalt}</div>
         <div class="tooltip" hidden></div>
         <div class="fuss">Sachliche Auswertung der Kassendaten mit Quellen – keine ärztliche Beratung. Diagnosen stammen aus der Abrechnung und können ungenau sein. · v${VERSION}</div>
       </ha-card>`;
     this._verdrahten();
     this._fokusZurueck(fokus);
+  }
+
+  /* Zugeklappte Erklärung; ob offen oder zu, bleibt beim Neuzeichnen erhalten. Leere Punkte (false, "") fallen weg. */
+  _hilfe(key, titel, punkte, nachsatz = "") {
+    if (!this._hilfeOffen) {
+      this._hilfeOffen = new Set();
+      const wurzel = this.shadowRoot || this;
+      // Der Klick merkt den neuen Zustand sofort (falls gleich neu gezeichnet wird), „toggle“ gleicht danach ab.
+      wurzel.addEventListener("click", (ev) => {
+        const el = ev.target.closest?.("summary")?.parentElement;
+        if (el?.dataset?.hilfe) { if (el.open) this._hilfeOffen.delete(el.dataset.hilfe); else this._hilfeOffen.add(el.dataset.hilfe); }
+      }, true);
+      wurzel.addEventListener("toggle", (ev) => {
+        const el = ev.target;
+        if (el?.dataset?.hilfe) { if (el.open) this._hilfeOffen.add(el.dataset.hilfe); else this._hilfeOffen.delete(el.dataset.hilfe); }
+      }, true);
+    }
+    return `<details class="pebs-hilfe" data-hilfe="${key}"${this._hilfeOffen.has(key) ? " open" : ""}><summary><ha-icon icon="mdi:help-circle-outline"></ha-icon><span>${titel}</span><ha-icon class="pebs-hilfe-pfeil" icon="mdi:chevron-down"></ha-icon></summary><div class="pebs-hilfe-text"><ul>${punkte.filter(Boolean).map((p) => `<li>${p}</li>`).join("")}</ul>${nachsatz ? `<p>${nachsatz}</p>` : ""}</div></details>`;
+  }
+
+  _hilfeAllgemein() {
+    return this._hilfe("allgemein", "Wichtig zu wissen", [
+      "<b>Sachliche Auswertung</b> der Abrechnungsdaten der Krankenkasse – keine ärztliche Beratung. Diagnosen stammen aus der Abrechnung der Praxen und können ungenau sein; maßgeblich sind Arzt, Apotheke und Kasse.",
+      "Die Leistungsauskunft gibt es als PDF in der ePA-App der Kasse; sie wird einmal im Jahr aktualisiert und reicht bis zu 10 Jahre zurück. Hier hochladen, in Paperless oder im Drive-Ordner ablegen oder ans verbundene Postfach schicken – „Aktualisieren“ durchsucht alle Quellen.",
+      "Mehrere Auskünfte werden zusammengeführt und doppelte Zeilen entfernt; für jeden Tag zählt die beste Auskunft. Erkannt werden auch Patientenquittung, Medikationsliste, Krankmeldungen und Schreiben der Kasse.",
+      "Die Integration liest nur – Paperless, Drive und Mails, ohne Markierungen zu ändern. Einzige Ausnahme ist „an Paperless senden“ auf Knopfdruck. Zugangsdaten speichert sie nicht.",
+      "Gesundheitsdaten: Standardmäßig sehen nur Administratoren die Daten in dieser Karte. Sensoren und Kalender zeigen dann nur Daten und Zahlen – keine Namen von Medikamenten, Ärzten oder Diagnosen. Versichertennummern stehen nur gekürzt da.",
+      "Unbekannte Medikamente nachschlagen ist aus, bis du es einschaltest. Dann geht nur der Handelsname an Wikipedia bzw. an die KI-Aufgabe – keine Namen, Diagnosen oder Daten.",
+      this._aktivePersonen.length > 1 ? "Personen trennt die Integration über die Versichertennummer; oben wählst du, wessen Daten du siehst." : "",
+    ]);
+  }
+
+  _hilfeTab(tab) {
+    const titel = "So funktioniert's";
+    const texte = {
+      uebersicht: [
+        "Kacheln für Leistungen, Arztbesuche, Rezepte, aktuelle Medikamente und Erkrankungen, Zuschuss zum Zahnersatz und den Datenstand.",
+        "<b>Hinweise</b> mit Quelle: wann die nächste Auskunft zu erwarten ist, fehlende Zahnarzt-Kontrolle, Dosisänderungen, bald fällige Rezepte, lange Krankheitsfälle, hohe Zuzahlungen.",
+        "Die Suche oben findet Medikament, Diagnose, ICD-Code, Arzt, Datum oder Betreff über alle Reiter.",
+      ],
+      leistungen: [
+        "Alle Zeilen der Auskünfte mit Datum, Bereich, Praxis und Fachrichtung, Diagnosen, Leistungen, Arzneimitteln und Kosten.",
+        "Filter nach Bereich, Jahr und Quelle, dazu ein Textfilter. „CSV“ lädt die gefilterte Liste herunter, das Drucker-Symbol druckt sie.",
+        "„unsicher“ heißt: Die Zeile wurde über den Text statt über die Spalten gelesen – bei Bedarf in der PDF prüfen.",
+      ],
+      diagramme: [
+        "Leistungen, Arztbesuche, Medikamente, Erkrankungen, Fachrichtungen, Krankheits- und Krankenhaustage, Kosten, Zuzahlungen, Kommunikation und das Bonusheft im Zeitverlauf.",
+        "Antippen oder darüberfahren zeigt die Werte; unter jedem Diagramm steht dieselbe Auswertung als Tabelle zum Aufklappen.",
+        "Die Diagramme folgen der Personenwahl oben.",
+      ],
+      erkrankungen: [
+        "Je ICD-Kategorie: erste und letzte Diagnose, Quartale, Status (dauerhaft, mehrfach, einmalig, Verdacht), ob aktuell, behandelnde Ärzte und passende Medikamente – mit Link zur Erklärung auf gesund.bund.de.",
+        "Darunter Anwendungen, die aus Medikamenten abgeleitet sind (wenn eine passende Diagnose fehlt), und ausgeschlossene Diagnosen.",
+        "„Bearbeiten“: eigener Name, Notiz oder ausblenden.",
+      ],
+      medikamente: [
+        "Je Mittel: Wirkstoff, Gruppe und übliche Anwendung (mit Quelle), erstes und letztes Rezept, Packungen, üblicher Abstand und das geschätzt nächste Rezept.",
+        "<b>Dosisänderungen</b>: wann sich die Wirkstärke – mit Medikationsliste die Tagesdosis – geändert hat und um wie viel; ein Wechsel der Tablettenstärke bei gleicher Tagesdosis wird als solcher erkannt.",
+        "„Bearbeiten“: Anwendung, Name, Notiz oder ausblenden.",
+      ],
+      aerzte: [
+        "Praxen, Zahnärzte, Krankenhäuser, Apotheken und Hilfsmittellieferanten mit Kontakten, Behandlungsfällen, Rezepten und Diagnosen.",
+        "Die Fachrichtung kommt aus der Arztnummer.",
+      ],
+      zahn: [
+        "Die Kontrolle je Kalenderjahr als <b>Bonusheft-Kette</b>: seit wann lückenlos und wann zuletzt.",
+        "Der Zuschuss zum Zahnersatz steht nach den Regeln bis Ende 2026 und ab 2027.",
+        "Darunter die Zahnarzttermine je Jahr und die häufigsten Behandlungen.",
+      ],
+      krankmeldungen: [
+        "Krankmeldungen aus Dokumenten (AU-Bescheinigungen, Listen von AU-Zeiten) oder von Hand eingetragen.",
+        "Krankheitstage je Jahr als Kalender- und Arbeitstage (mit den Feiertagen des Bundeslands), Krankheitsfälle aus zusammenhängenden Krankmeldungen, der längste Fall und Hinweise zur 6-Wochen-Grenze.",
+      ],
+      kommunikation: [
+        "Mails von und an die Kasse, Nachrichten im Online-Postfach, Schreiben aus Paperless und eigene Einträge – je mit Datum, Richtung, Weg und Grund.",
+        "Filter nach Richtung, Grund, Weg und Jahr, dazu ein Textfilter; „Eintrag hinzufügen“ für Telefonate oder Gespräche.",
+      ],
+      dokumente: [
+        "Hochladen per Ziehen und Ablegen oder „Datei wählen“; die Person wird erkannt oder gewählt.",
+        "Die Quellen (Ordner, Paperless, Synology Drive, Postfach) stehen mit ihrem Stand da. Je Dokument siehst du, was erkannt wurde, und kannst es einer Person zuordnen oder entfernen.",
+        "Hochgeladene Dateien schickt „an Paperless“ auf Wunsch zusätzlich dorthin.",
+      ],
+      personen: [
+        "Personen erkennt die Integration an der Versichertennummer in der Leistungsauskunft; Krankmeldungen, Mails und Schreiben ohne Nummer über den Vornamen.",
+        "Personen lassen sich anlegen, umbenennen, mit einer Person in Home Assistant verknüpfen und zusammenführen.",
+      ],
+    };
+    return texte[tab] ? this._hilfe(`tab:${tab}`, titel, texte[tab]) : "";
   }
 
   _fokusMerken() {
@@ -1616,7 +1705,16 @@ class PebsKKLeistungenKarte extends HTMLElement {
       details.neu, details.bearbeiten, details.anleitung { margin: 10px 0; }
       .willkommen { text-align: center; padding: 18px 8px; } .willkommen > ha-icon { --mdc-icon-size: 40px; color: var(--akzent); } .willkommen p { max-width: 560px; margin: 8px auto; font-size: 13px; }
       @media (max-width: 520px) { .breit { display: none; } .l-datum { min-width: 74px; } .kacheln { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); } }
-      @media print { .tabs, .knoepfe, .suchzeile, details.bearbeiten, form, .ablage { display: none; } }
+      @media print { .tabs, .knoepfe, .suchzeile, details.bearbeiten, form, .ablage, details.pebs-hilfe { display: none; } }
+      details.pebs-hilfe { border: 1px dashed var(--divider-color); border-radius: 10px; padding: 6px 10px; margin: 8px 0; }
+      details.pebs-hilfe > summary { cursor: pointer; list-style: none; display: flex; gap: 6px; align-items: center; color: var(--akzent); font-size: 13px; font-weight: 500; margin: 0; }
+      details.pebs-hilfe > summary::-webkit-details-marker { display: none; }
+      details.pebs-hilfe > summary ha-icon { --mdc-icon-size: 18px; flex: none; }
+      details.pebs-hilfe .pebs-hilfe-pfeil { margin-left: auto; transition: transform .2s; }
+      details.pebs-hilfe[open] .pebs-hilfe-pfeil { transform: rotate(180deg); }
+      .pebs-hilfe-text { font-size: 13px; line-height: 1.45; padding-top: 6px; color: var(--primary-text-color); }
+      .pebs-hilfe-text ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; }
+      .pebs-hilfe-text p { margin: 6px 0 0; } .pebs-hilfe-text b { font-weight: 600; }
     `;
   }
 }
