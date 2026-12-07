@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import sys
 import types
+from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from typing import Any
@@ -75,6 +76,14 @@ def async_dispatcher_send(hass: Any, signal: str, *args: Any) -> None:
     GESENDET.append(signal)
 
 
+VERBUNDEN: dict[str, list[Any]] = {}
+
+
+def async_dispatcher_connect(hass: Any, signal: str, ziel: Any) -> Any:
+    VERBUNDEN.setdefault(signal, []).append(ziel)
+    return lambda: VERBUNDEN[signal].remove(ziel)
+
+
 def _abmelden(*_a: Any, **_k: Any) -> Any:
     return lambda: None
 
@@ -83,13 +92,42 @@ class HomeAssistant:  # nur für Typangaben
     pass
 
 
+@dataclass
+class CalendarEvent:
+    start: Any
+    end: Any
+    summary: str
+    description: str | None = None
+    uid: str | None = None
+
+
+class CalendarEntity:
+    """Nur was der Kalender nutzt; zählt geschriebene Zustände und kann wie Home Assistant entfernen."""
+
+    hass: Any = None
+    geschrieben = 0
+
+    def async_on_remove(self, funktion: Any) -> None:
+        self.__dict__.setdefault("_beim_entfernen", []).append(funktion)
+
+    def async_write_ha_state(self) -> None:
+        self.geschrieben += 1
+
+    def entfernen(self) -> None:
+        for funktion in self.__dict__.pop("_beim_entfernen", []):
+            funktion()
+
+
 def installieren() -> None:
     _modul("homeassistant")
     _modul("homeassistant.config_entries", ConfigEntry=ConfigEntry, ConfigEntryState=ConfigEntryState)
     _modul("homeassistant.core", HomeAssistant=HomeAssistant, callback=callback)
     _modul("homeassistant.helpers")
     _modul("homeassistant.helpers.device_registry", DeviceEntryType=DeviceEntryType, DeviceInfo=dict)
-    _modul("homeassistant.helpers.dispatcher", async_dispatcher_send=async_dispatcher_send)
+    _modul("homeassistant.helpers.dispatcher", async_dispatcher_send=async_dispatcher_send,
+           async_dispatcher_connect=async_dispatcher_connect)
+    _modul("homeassistant.helpers.entity_platform", AddConfigEntryEntitiesCallback=Any)
+    _modul("homeassistant.components.calendar", CalendarEntity=CalendarEntity, CalendarEvent=CalendarEvent)
     _modul("homeassistant.helpers.event", async_call_later=_abmelden, async_track_time_interval=_abmelden)
     _modul("homeassistant.helpers.storage", Store=Store)
     _modul("homeassistant.helpers.aiohttp_client", async_get_clientsession=lambda hass, **k: None)
