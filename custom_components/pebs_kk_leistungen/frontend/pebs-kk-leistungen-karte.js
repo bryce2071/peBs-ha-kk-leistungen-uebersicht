@@ -5,7 +5,7 @@
  * Tooltip und Tabellenansicht zu jedem Diagramm.
  * Optionen: tab (Start-Reiter), person (Schlüssel oder person.xyz), titel.
  */
-const VERSION = "1.2.1";
+const VERSION = "1.3.0";
 const DOMAIN = "pebs_kk_leistungen";
 const STATUS_SENSOR = "sensor.pebs_kk_status";
 
@@ -56,7 +56,177 @@ const norm = (s) => String(s ?? "").toLowerCase().normalize("NFD").replace(/[̀-
 const mz = (n, eins, viele) => `${fmtZahl(n, 0)} ${Number(n) === 1 ? eins : viele}`;
 const tage = (n) => mz(n, "Tag", "Tage");
 
+// ------------------------------------------------------------------ Rückmeldung beim Speichern (gleich in allen peBs-Karten)
+// Der gedrückte Knopf blinkt „Wird gespeichert …“, danach steht dort „✓ Gespeichert“ oder „✗ Nicht gespeichert“ mit dem
+// Grund darunter. Der Zustand hängt am Merkmal des Knopfs (Aktion, Formular, Kennung, Beschriftung) und übersteht so
+// das Neuzeichnen der Karte. arbeit() meldet: false = nicht gespeichert, Text = nicht gespeichert mit Grund,
+// Fehler werfen = nicht gespeichert mit Fehlertext, null = abgebrochen bzw. Rückfrage (keine Anzeige),
+// alles andere = gespeichert.
+class PebsSpeichern {
+  constructor(wurzel) {
+    this.wurzel = wurzel;
+    this.stand = null;
+    this.geaendert = new Set();
+    try {
+      const blatt = new CSSStyleSheet();
+      blatt.replaceSync(PebsSpeichern.STIL);
+      wurzel.adoptedStyleSheets = [...wurzel.adoptedStyleSheets, blatt];
+    } catch (e) {
+      /* ohne eigenen Stil: nur der Text am Knopf wechselt */
+    }
+    this.beobachter = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => this.anwenden());
+  }
+
+  static merkmal(knopf) {
+    const attr = (el) => [...el.attributes]
+      .filter((a) => /^(data-|id$|name$|value$|type$)/.test(a.name))
+      .map((a) => `${a.name}=${a.value}`).join(",");
+    const teile = [`${knopf.tagName}[${attr(knopf)}]`];
+    const form = knopf.closest("form");
+    if (form) {
+      teile.push(`form[${attr(form)}]`);
+      form.querySelectorAll('input[type="hidden"]').forEach((i) => teile.push(`${i.name}=${i.value}`));
+    }
+    for (let el = knopf.parentElement; el; el = el.parentElement) {
+      const d = el.dataset || {};
+      if (el !== form && (d.id || d.key || d.uid)) {
+        teile.push(`${el.tagName}[${d.id || ""},${d.key || ""},${d.uid || ""}]`);
+        break;
+      }
+    }
+    teile.push(knopf._pebsSp ? knopf._pebsSp.text : (knopf.textContent || "").trim());
+    return teile.join("|");
+  }
+
+  // arbeit ausführen und den Stand am Knopf zeigen; texte: {laeuft, ok, fehler} ersetzt die Standardtexte
+  async speichern(knopf, arbeit, texte = {}) {
+    if (!knopf || !knopf.isConnected) return arbeit();
+    const merkmal = PebsSpeichern.merkmal(knopf);
+    if (this.stand && this.stand.merkmal === merkmal && this.stand.phase === "laeuft") return undefined; // läuft schon
+    this.beenden();
+    const s = {
+      merkmal, phase: "laeuft", grund: "",
+      texte: { laeuft: "Wird gespeichert …", ok: "✓ Gespeichert", fehler: "✗ Nicht gespeichert", ...texte },
+    };
+    this.stand = s;
+    this.anwenden();
+    const beginn = Date.now();
+    let ergebnis;
+    let grund = "";
+    try {
+      ergebnis = await arbeit();
+    } catch (e) {
+      ergebnis = false;
+      grund = String(e?.message || e || "");
+    }
+    if (ergebnis === null && !grund) {
+      if (this.stand === s) this.beenden();
+      return null;
+    }
+    if (typeof ergebnis === "string") grund = ergebnis;
+    const ok = ergebnis !== false && typeof ergebnis !== "string" && !grund;
+    const rest = 450 - (Date.now() - beginn); // „Wird gespeichert …“ kurz sichtbar lassen
+    if (rest > 0) await new Promise((fertig) => setTimeout(fertig, rest));
+    if (this.stand !== s) return ergebnis;
+    s.phase = ok ? "ok" : "fehler";
+    s.grund = ok ? "" : grund;
+    this.anwenden();
+    clearTimeout(this.uhr);
+    this.uhr = setTimeout(() => {
+      if (this.stand === s) this.beenden();
+    }, ok ? 2500 : 6000);
+    return ergebnis;
+  }
+
+  anwenden() {
+    const s = this.stand;
+    if (!s || !this.wurzel) return;
+    this.beobachter?.disconnect();
+    try {
+      for (const k of this.wurzel.querySelectorAll("button")) {
+        const merk = k._pebsSp ? k._pebsSp.merkmal : PebsSpeichern.merkmal(k);
+        if (merk === s.merkmal) this.zeigen(k, s);
+      }
+    } finally {
+      this.beobachter?.observe(this.wurzel, { childList: true, subtree: true });
+    }
+  }
+
+  zeigen(k, s) {
+    if (!k._pebsSp) {
+      k._pebsSp = { merkmal: s.merkmal, html: k.innerHTML, text: (k.textContent || "").trim(), phase: "" };
+      this.geaendert.add(k);
+    }
+    if (k._pebsSp.phase === s.phase) return;
+    k._pebsSp.phase = s.phase;
+    k.classList.remove("pebs-sp-laeuft", "pebs-sp-ok", "pebs-sp-fehler");
+    k.classList.add(`pebs-sp-${s.phase}`);
+    k.textContent = s.texte[s.phase];
+    if (s.phase === "laeuft") k.setAttribute("aria-busy", "true");
+    else k.removeAttribute("aria-busy");
+    // Liegt der Knopf nach dem Neuzeichnen in einem zugeklappten Bereich, steht der Stand an dessen Überschrift
+    let zu = null;
+    for (let el = k.parentElement; el && el !== this.wurzel; el = el.parentElement) {
+      if (el.tagName === "DETAILS" && !el.open) zu = el;
+    }
+    const ueberschrift = zu && zu.querySelector(":scope > summary");
+    k._pebsSpMarke?.remove();
+    k._pebsSpMarke = null;
+    if (ueberschrift) {
+      const m = document.createElement("span");
+      m.className = `pebs-sp-marke pebs-sp-${s.phase}`;
+      m.textContent = s.texte[s.phase];
+      ueberschrift.appendChild(m);
+      k._pebsSpMarke = m;
+    }
+    k._pebsSpGrund?.remove();
+    if (s.phase === "fehler" && s.grund) {
+      const g = document.createElement("span");
+      g.className = "pebs-sp-grund";
+      g.setAttribute("role", "alert");
+      g.textContent = s.grund;
+      if (k.parentElement) k.parentElement.appendChild(g); // unter die Knopfreihe, nicht zwischen die Knöpfe
+      else k.insertAdjacentElement("afterend", g);
+      k._pebsSpGrund = g;
+    }
+  }
+
+  beenden() {
+    clearTimeout(this.uhr);
+    this.stand = null;
+    this.beobachter?.disconnect();
+    for (const k of this.geaendert) {
+      k._pebsSpGrund?.remove();
+      k._pebsSpMarke?.remove();
+      if (k.isConnected && k._pebsSp) {
+        k.innerHTML = k._pebsSp.html;
+        k.classList.remove("pebs-sp-laeuft", "pebs-sp-ok", "pebs-sp-fehler");
+        k.removeAttribute("aria-busy");
+      }
+      delete k._pebsSp;
+      delete k._pebsSpGrund;
+      delete k._pebsSpMarke;
+    }
+    this.geaendert.clear();
+  }
+}
+PebsSpeichern.STIL = `
+  .pebs-sp-laeuft { pointer-events:none; cursor:progress; animation:pebs-sp-blinken .9s ease-in-out infinite; }
+  .pebs-sp-ok { background:var(--success-color, #43a047) !important; border-color:var(--success-color, #43a047) !important; color:#fff !important; }
+  .pebs-sp-fehler { background:var(--error-color, #db4437) !important; border-color:var(--error-color, #db4437) !important; color:#fff !important; }
+  .pebs-sp-marke { display:inline-block; margin-left:8px; padding:1px 8px; border-radius:10px; font-size:.78rem; font-weight:600; vertical-align:middle; }
+  .pebs-sp-grund { display:block; flex-basis:100%; margin-top:4px; color:var(--error-color, #db4437); font-size:.8rem; line-height:1.3; }
+  @keyframes pebs-sp-blinken { 50% { opacity:.35; } }
+  @media (prefers-reduced-motion: reduce) { .pebs-sp-laeuft { animation:none; opacity:.6; } }
+`;
+
 class PebsKKLeistungenKarte extends HTMLElement {
+  // Rückmeldung beim Speichern (Knopf blinkt, dann ✓ oder ✗)
+  get _sp() {
+    if (!this.__sp) this.__sp = new PebsSpeichern(this.shadowRoot);
+    return this.__sp;
+  }
+
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
@@ -169,7 +339,8 @@ class PebsKKLeistungenKarte extends HTMLElement {
       this._ladenBald();
       return r?.response ?? true;
     } catch (err) {
-      this._meldung(`Fehler: ${err?.message || err}`);
+      this._letzterFehler = `Fehler: ${err?.message || err}`;
+      this._meldung(this._letzterFehler);
       return null;
     }
   }
@@ -282,6 +453,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
       "Gesundheitsdaten: Standardmäßig sehen nur Administratoren die Daten in dieser Karte. Sensoren und Kalender zeigen dann nur Daten und Zahlen – keine Namen von Medikamenten, Ärzten oder Diagnosen. Versichertennummern stehen nur gekürzt da.",
       "Unbekannte Medikamente nachschlagen ist aus, bis du es einschaltest. Dann geht nur der Handelsname an Wikipedia bzw. an die KI-Aufgabe – keine Namen, Diagnosen oder Daten.",
       this._aktivePersonen.length > 1 ? "Personen trennt die Integration über die Versichertennummer; oben wählst du, wessen Daten du siehst." : "",
+      "<b>Speichern:</b> Der gedrückte Knopf (Speichern, Anlegen) blinkt „Wird gespeichert …“ und zeigt danach „✓ Gespeichert“ – klappt es nicht, steht dort rot „✗ Nicht gespeichert“ mit dem Grund darunter. Klappt das Eingabefeld nach dem Speichern zu, steht der Stand an seiner Überschrift.",
     ]);
   }
 
@@ -376,7 +548,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
       b.addEventListener("click", (ev) => { ev.stopPropagation(); this._aktion(b, ev); });
       if (b.tagName !== "BUTTON" && b.tagName !== "A") b.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); this._aktion(b, ev); } });
     });
-    root.querySelectorAll("form[data-form]").forEach((f) => f.addEventListener("submit", (ev) => { ev.preventDefault(); this._formular(f); }));
+    root.querySelectorAll("form[data-form]").forEach((f) => f.addEventListener("submit", (ev) => { ev.preventDefault(); this._formular(f, ev.submitter); }));
     root.querySelectorAll("[data-filter]").forEach((s) => {
       const [gruppe, feld] = s.dataset.filter.split(".");
       const setzen = () => { this[gruppe][feld] = s.type === "checkbox" ? s.checked : s.value; if (gruppe === "_filter" && feld !== "seiten") this._filter.seiten = 1; this._render(); };
@@ -536,34 +708,48 @@ class PebsKKLeistungenKarte extends HTMLElement {
     if (a === "drucken") { this._drucken(); return; }
   }
 
-  async _formular(f) {
+  // Speichern zeigt am Knopf „Wird gespeichert …“, dann „✓ Gespeichert“ oder „✗ Nicht gespeichert“ mit Grund
+  async _formular(f, knopf) {
+    return this._sp.speichern(knopf || f.querySelector('[type="submit"]'), () => this._formularSpeichern(f));
+  }
+
+  // Ergebnis: true = gespeichert, Text = nicht gespeichert (mit Grund), false = Fehler (steht in der Meldung)
+  async _formularSpeichern(f) {
     const art = f.dataset.form;
     const w = (n) => { const el = f.querySelector(`[name="${n}"]`); if (!el) return undefined; return el.type === "checkbox" ? el.checked : el.value.trim(); };
+    const fehlt = (text) => { this._meldung(text); return text; };
+    const speichern = async (dienst, daten, text, danach) => {
+      this._letzterFehler = "";
+      if (await this._dienst(dienst, daten)) { this._meldung(text); danach?.(); return true; }
+      return this._letzterFehler || false;
+    };
     if (art === "medikament") {
-      const r = await this._dienst("medikament_speichern", { medikament: f.dataset.id, anwendung: w("anwendung") || "", gruppe_name: w("gruppe_name") || "", icd: w("icd") || "", notiz: w("notiz") || "", ausgeblendet: !!w("ausgeblendet") });
-      if (r) this._meldung("Gespeichert.");
-    } else if (art === "erkrankung") {
-      const r = await this._dienst("erkrankung_speichern", { person: f.dataset.person, icd: f.dataset.id, name: w("name") || "", notiz: w("notiz") || "", ausgeblendet: !!w("ausgeblendet") });
-      if (r) this._meldung("Gespeichert.");
-    } else if (art === "krankmeldung") {
-      if (!w("von")) return this._meldung("Bitte den ersten Tag angeben.");
+      return speichern("medikament_speichern", { medikament: f.dataset.id, anwendung: w("anwendung") || "", gruppe_name: w("gruppe_name") || "", icd: w("icd") || "", notiz: w("notiz") || "", ausgeblendet: !!w("ausgeblendet") }, "Gespeichert.");
+    }
+    if (art === "erkrankung") {
+      return speichern("erkrankung_speichern", { person: f.dataset.person, icd: f.dataset.id, name: w("name") || "", notiz: w("notiz") || "", ausgeblendet: !!w("ausgeblendet") }, "Gespeichert.");
+    }
+    if (art === "krankmeldung") {
+      if (!w("von")) return fehlt("Bitte den ersten Tag angeben.");
       const daten = { von: w("von"), art: w("art") || "erst", arbeitsunfall: !!w("arbeitsunfall") };
       for (const n of ["bis", "diagnose", "notiz", "person"]) if (w(n)) daten[n] = w(n);
       if (f.dataset.id) daten.id = f.dataset.id;
-      if (await this._dienst("krankmeldung_speichern", daten)) { this._meldung("Krankmeldung gespeichert."); f.reset(); }
-    } else if (art === "kommunikation") {
-      if (!w("datum")) return this._meldung("Bitte ein Datum angeben.");
+      return speichern("krankmeldung_speichern", daten, "Krankmeldung gespeichert.", () => f.reset());
+    }
+    if (art === "kommunikation") {
+      if (!w("datum")) return fehlt("Bitte ein Datum angeben.");
       const daten = { datum: w("datum"), richtung: w("richtung") || "ausgang", kanal: w("kanal") || "telefon" };
       for (const n of ["grund", "betreff", "notiz", "person"]) if (w(n)) daten[n] = w(n);
-      if (await this._dienst("kommunikation_speichern", daten)) { this._meldung("Eintrag gespeichert."); f.reset(); }
-    } else if (art === "person") {
+      return speichern("kommunikation_speichern", daten, "Eintrag gespeichert.", () => f.reset());
+    }
+    if (art === "person") {
       const daten = {};
       if (f.dataset.id) daten.person = f.dataset.id;
       for (const n of ["name", "person_entity", "farbe", "notiz", "kasse"]) { const v = w(n); if (v !== undefined) daten[n] = v || ""; }
       const ziel = w("zusammenfuehren_in");
       if (ziel !== undefined) daten.zusammenfuehren_in = ziel || "";
-      if (!f.dataset.id && !daten.name) return this._meldung("Bitte einen Namen angeben.");
-      if (await this._dienst("person_speichern", daten)) this._meldung(f.dataset.id ? "Gespeichert." : "Person angelegt.");
+      if (!f.dataset.id && !daten.name) return fehlt("Bitte einen Namen angeben.");
+      return speichern("person_speichern", daten, f.dataset.id ? "Gespeichert." : "Person angelegt.");
     }
     return undefined;
   }
