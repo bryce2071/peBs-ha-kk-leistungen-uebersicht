@@ -34,6 +34,7 @@ from . import (
 )
 from .const import (
     DRIVE_THEMEN,
+    ZWISCHENSPEICHERN_JE,
     CONF_DRIVE_ORDNER,
     CONF_IMAP,
     CONF_INTERVALL,
@@ -137,6 +138,12 @@ class KKLeistungen:
 
     async def async_speichern(self) -> None:
         await self.speicher.async_save(self.daten)
+
+    async def _zwischenspeichern(self, neu: int) -> None:
+        """Lange Läufe (erstes Lesen vieler Dokumente): alle ZWISCHENSPEICHERN_JE neu gelesenen sichern – ein Neustart
+        von Home Assistant mitten im Lauf verliert sonst alles bis dahin Gelesene und fängt von vorn an."""
+        if neu and neu % ZWISCHENSPEICHERN_JE == 0:
+            await self.async_speichern()
 
     async def async_start(self) -> None:
         await self.hass.async_add_executor_job(quellen.ordner_liste, self.ordner)
@@ -317,6 +324,7 @@ class KKLeistungen:
                 continue
             await self._dokument(k, meta, pdf, text, immer="krankmeldung" in meta.get("gruende", []))
             neu += 1
+            await self._zwischenspeichern(neu)
         self._aufraeumen("paperless:", gesehen)
         self.status["quellen"]["paperless"] = {
             "zustand": "ok", "treffer": len(liste), "neu_gelesen": neu, "name": zugang.get("titel"),
@@ -380,6 +388,7 @@ class KKLeistungen:
                     "datum": datum, "pfad": d["pfad"]}
             await self._dokument(k, meta, pdf, None)
             neu += 1
+            await self._zwischenspeichern(neu)
         self._aufraeumen("drive:", gesehen)
         self.status["quellen"]["drive"] = {"zustand": "ok", "dateien": len(dateien), "neu_gelesen": neu,
                                            "name": zugang.get("titel"), "ordner": ordner, "automatisch": automatisch,
