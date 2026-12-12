@@ -308,11 +308,14 @@ async def _propfind(hass: HomeAssistant, zugang: dict[str, Any], pfad: str) -> l
             return _propfind_lesen(await antwort.text())
 
 
-async def webdav_liste(hass: HomeAssistant, zugang: dict[str, Any], ordner: list[str]) -> list[dict[str, Any]]:
-    """PDF-Dateien unter den Ordnern (bis DRIVE_TIEFE Ebenen)."""
+async def webdav_liste(hass: HomeAssistant, zugang: dict[str, Any], ordner: list[str],
+                       fehlend: list[str] | None = None) -> list[dict[str, Any]]:
+    """PDF-Dateien unter den Ordnern (bis DRIVE_TIEFE Ebenen). Ordner, die es nicht (mehr) gibt, kommen nach
+    ``fehlend`` – ein Fehler ist es erst, wenn keiner der Ordner da ist."""
     wurzel = urlsplit(zugang["url"]).path.rstrip("/")
     dateien: list[dict[str, Any]] = []
     gesehen: set[str] = set()
+    weg: list[str] = []
     offen = [(("/" + o.strip().strip("/")) if o.strip() else "", 0) for o in ordner]
     while offen and len(dateien) < DRIVE_MAX_DATEIEN:
         pfad, tiefe = offen.pop(0)
@@ -322,7 +325,9 @@ async def webdav_liste(hass: HomeAssistant, zugang: dict[str, Any], ordner: list
         gesehen.add(voll)
         eintraege = await _propfind(hass, zugang, voll)
         if eintraege is None:
-            raise QuellenFehler(f"Ordner „{pfad}“ gibt es auf dem WebDAV-Server nicht.")
+            if tiefe == 0:
+                weg.append(pfad)
+            continue
         for e in eintraege:
             if e["pfad"].rstrip("/") == voll.rstrip("/"):
                 continue
@@ -331,6 +336,11 @@ async def webdav_liste(hass: HomeAssistant, zugang: dict[str, Any], ordner: list
                     offen.append((e["pfad"].rstrip("/"), tiefe + 1))
             elif e["pfad"].lower().endswith(".pdf") and 0 < e["groesse"] <= MAX_DATEI_BYTES:
                 dateien.append(e)
+    if fehlend is not None:
+        fehlend.extend(weg)
+    if weg and len(weg) >= len([o for o in ordner if o.strip()]):
+        raise QuellenFehler(f"Ordner „{weg[0]}“ gibt es auf dem WebDAV-Server nicht."
+                            + (f" (auch {len(weg) - 1} weitere nicht)" if len(weg) > 1 else ""))
     return dateien
 
 

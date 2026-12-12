@@ -21,6 +21,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import (
+    ablageorte,
     auswertung,
     erkennen,
     kalender,
@@ -32,6 +33,7 @@ from . import (
     wissen,
 )
 from .const import (
+    DRIVE_THEMEN,
     CONF_DRIVE_ORDNER,
     CONF_IMAP,
     CONF_INTERVALL,
@@ -326,7 +328,11 @@ class KKLeistungen:
         if not zugang:
             self.status["quellen"]["drive"] = {"zustand": "nicht eingerichtet"}
             return
-        ordner = [o.strip() for o in re.split(r"[,;\n]", str(self.opt.get(CONF_DRIVE_ORDNER) or "")) if o.strip()]
+        eingetragen = [o.strip() for o in re.split(r"[,;\n]", str(self.opt.get(CONF_DRIVE_ORDNER) or ""))
+                       if o.strip()]
+        # Ordner zu den Themen aus peBs Ordnerstruktur (zentral), dazu die selbst eingetragenen
+        zentral = await ablageorte.ordner_fuer(self.hass, DRIVE_THEMEN)
+        ordner = list(dict.fromkeys([*eingetragen, *(zentral or [])]))
         automatisch = not ordner
         if automatisch:
             gemerkt = self.daten.get("drive_gefunden") or {}
@@ -343,14 +349,18 @@ class KKLeistungen:
                                                 "v": quellen.ORDNER_SUCHE_VERSION}
             if not ordner:
                 self.status["quellen"]["drive"] = {"zustand": "keine passenden Ordner gefunden",
-                                                   "name": zugang.get("titel")}
+                                                   "name": zugang.get("titel"), "ordnerstruktur": zentral is not None}
                 return
+        fehlend: list[str] = []
         try:
-            dateien = await quellen.webdav_liste(self.hass, zugang, ordner)
+            dateien = await quellen.webdav_liste(self.hass, zugang, ordner, fehlend)
         except (quellen.QuellenFehler, TimeoutError, OSError) as err:
             meldungen.append(f"Synology Drive: {err}")
             self.status["quellen"]["drive"] = {"zustand": "fehler", "text": str(err)}
             return
+        for o in fehlend:
+            meldungen.append(f"Synology Drive: Ordner „{o}“ gibt es nicht (mehr)"
+                             + (" – in den Einstellungen austragen." if o in eingetragen else "."))
         gesehen, neu = set(), 0
         for d in dateien:
             k = f"drive:{d['pfad']}"
@@ -372,7 +382,9 @@ class KKLeistungen:
             neu += 1
         self._aufraeumen("drive:", gesehen)
         self.status["quellen"]["drive"] = {"zustand": "ok", "dateien": len(dateien), "neu_gelesen": neu,
-                                           "name": zugang.get("titel"), "ordner": ordner, "automatisch": automatisch}
+                                           "name": zugang.get("titel"), "ordner": ordner, "automatisch": automatisch,
+                                           "zentral": zentral or [], "ordnerstruktur": zentral is not None,
+                                           "fehlend": fehlend}
 
     async def _mails(self, meldungen: list[str]) -> None:
         zugang = quellen.imap_zugang(self.hass, self.opt.get(CONF_IMAP))

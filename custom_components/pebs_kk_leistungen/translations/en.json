@@ -36,7 +36,7 @@
           "paperless_eintrag": "Uses the Paperless-ngx integration (the token is not copied).",
           "paperless_suche": "Full text search; sick notes and letters from the insurer are searched as well.",
           "webdav_eintrag": "Uses the WebDAV integration (e.g. Synology Drive).",
-          "drive_ordner": "One folder per line or comma separated. Empty = find matching folders automatically.",
+          "drive_ordner": "One folder per line or comma separated – in addition to the folders from peBs Ordnerstruktur (health, health insurance in all areas). Empty and without peBs Ordnerstruktur = find matching folders automatically.",
           "imap_eintrag": "Uses the IMAP integration – read only.",
           "intervall_stunden": "Hours between two runs."
         }
@@ -104,7 +104,7 @@
           "paperless_eintrag": "Uses the Paperless-ngx integration (the token is not copied).",
           "paperless_suche": "Full text search; sick notes and letters from the insurer are searched as well.",
           "webdav_eintrag": "Uses the WebDAV integration (e.g. Synology Drive).",
-          "drive_ordner": "One folder per line or comma separated. Empty = find matching folders automatically.",
+          "drive_ordner": "One folder per line or comma separated – in addition to the folders from peBs Ordnerstruktur (health, health insurance in all areas). Empty and without peBs Ordnerstruktur = find matching folders automatically.",
           "imap_eintrag": "Uses the IMAP integration – read only.",
           "intervall_stunden": "Hours between two runs."
         }

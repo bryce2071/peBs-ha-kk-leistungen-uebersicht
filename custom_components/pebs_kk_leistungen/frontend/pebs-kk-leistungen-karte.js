@@ -5,7 +5,7 @@
  * Tooltip und Tabellenansicht zu jedem Diagramm.
  * Optionen: tab (Start-Reiter), person (Schlüssel oder person.xyz), titel.
  */
-const VERSION = "1.7.0";
+const VERSION = "1.8.0";
 const DOMAIN = "pebs_kk_leistungen";
 const HERKUNFT = "peBs Krankenkassenleistungen";
 const STATUS_SENSOR = "sensor.pebs_kk_status";
@@ -2089,6 +2089,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
       `Die Leistungsauskunft gibt es als PDF in der ePA-App der Kasse; sie wird einmal im Jahr aktualisiert und reicht bis zu 10 Jahre zurück. ${this._assistentDa() ? "Über „Hochladen“ (peBs Assistent)" : "Hier"} hochladen, in Paperless oder im Drive-Ordner ablegen oder ans verbundene Postfach schicken – „Aktualisieren“ durchsucht alle Quellen.`,
       "Mehrere Auskünfte werden zusammengeführt und doppelte Zeilen entfernt; für jeden Tag zählt die beste Auskunft. Erkannt werden auch Patientenquittung, Medikationsliste, Krankmeldungen und Schreiben der Kasse.",
       "Die Integration liest nur – Paperless, Drive und Mails, ohne Markierungen zu ändern. Einzige Ausnahme ist „an Paperless senden“ auf Knopfdruck. Zugangsdaten speichert sie nicht.",
+      "<b>Ordner in Synology Drive (neu in 1.8):</b> Welche Ordner gelesen werden, sagt peBs Ordnerstruktur – „Gesundheit“ und die Krankenversicherung aus ihrer angelegten Struktur, in allen Bereichen (z. B. „Meine Dateien“ und ein gemeinsamer Ordner). Benennst oder verschiebst du dort einen dieser Ordner, liest diese Integration von selbst den neuen. Eigene Ordner aus den Einstellungen kommen dazu; ohne peBs Ordnerstruktur sucht sie wie bisher selbst nach passenden Namen. Unter „Quellen“ steht bei jedem Ordner, woher er kommt – und welche es nicht mehr gibt.",
       "Gesundheitsdaten: Standardmäßig sehen nur Administratoren die Daten in dieser Karte. Sensoren und Kalender zeigen dann nur Daten und Zahlen – keine Namen von Medikamenten, Ärzten oder Diagnosen. Versichertennummern stehen nur gekürzt da.",
       "Unbekannte Medikamente nachschlagen ist aus, bis du es einschaltest. Dann geht nur der Handelsname an Wikipedia bzw. an die KI-Aufgabe – keine Namen, Diagnosen oder Daten.",
       this._aktivePersonen.length > 1 ? "Personen trennt die Integration über die Versichertennummer; oben wählst du, wessen Daten du siehst." : "",
@@ -3369,7 +3370,8 @@ class PebsKKLeistungenKarte extends HTMLElement {
       if (q.neu_gelesen) teile.push(`${q.neu_gelesen} neu gelesen`);
       if (q.kommunikation) teile.push(`${q.kommunikation.treffer} Mails mit der Kasse`);
       if (q.dokumente) teile.push(`${q.dokumente.treffer} Mails mit PDF`);
-      if ((q.ordner || []).length) teile.push(`Ordner: ${q.ordner.join(", ")}${q.automatisch ? " (automatisch gefunden)" : ""}`);
+      if ((q.ordner || []).length) teile.push(`Ordner: ${q.ordner.map((o) => `${o}${(q.zentral || []).includes(o) ? " (peBs Ordnerstruktur)" : ""}`).join(", ")}${q.automatisch ? " (automatisch gefunden)" : ""}`);
+      if ((q.fehlend || []).length) teile.push(`fehlt: ${q.fehlend.join(", ")}`);
       return `<tr><td><ha-icon class="mini" icon="${icon}"></ha-icon> ${esc(name)}${q.name ? ` <span class="klein">${esc(q.name)}</span>` : ""}</td><td>${z === "ok" ? this._status("gut", "verbunden", "mdi:check-circle-outline") : z === "fehler" ? this._status("kritisch", "Fehler", "mdi:alert-circle-outline") : `<span class="klein">${esc(z)}</span>`}</td><td class="klein">${esc(teile.join(" · "))}${q.text ? ` ${esc(q.text)}` : ""}</td></tr>`;
     };
     const liste = doks.map((x) => {

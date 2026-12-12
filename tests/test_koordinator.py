@@ -140,3 +140,49 @@ def test_recherche_schalter_und_wikipedia(kk, monkeypatch):
     assert len(gefragt) == 1 and not asyncio.run(kk._ki_recherche([]))  # schon nachgeschlagen
     kk.opt.update({"recherche": None, "ki_aufgabe": "ai_task.gibt_es_nicht"})  # alte Einstellung: KI gewählt = an
     assert kk._recherche_art() == "wikipedia"  # die gewählte KI-Aufgabe gibt es nicht
+
+
+def test_drive_ordner_aus_ordnerstruktur(kk, monkeypatch):
+    """Drive-Ordner kommen aus peBs Ordnerstruktur (dazu die eingetragenen); fehlende werden übersprungen."""
+    from custom_components.pebs_kk_leistungen import ablageorte, quellen  # noqa: PLC0415
+
+    gelesen = {}
+
+    async def ordner_fuer(hass, themen, gemeinsam_zuerst=False):
+        assert themen == ["gesundheit", "versicherungen/kranken"]
+        return ["/home/Drive/07 Gesundheit", "/Familie/07 Gesundheit"]
+
+    async def liste(hass, zugang, ordner, fehlend=None):
+        gelesen["ordner"] = list(ordner)
+        fehlend.append("/Alt/Gesundheit")
+        return []
+
+    async def suchen(*_a, **_k):
+        raise AssertionError("ohne Bedarf nicht selbst suchen")
+
+    monkeypatch.setattr(ablageorte, "ordner_fuer", ordner_fuer)
+    monkeypatch.setattr(quellen, "webdav_zugang", lambda hass, wahl: {"titel": "nas", "url": "https://nas.example"})
+    monkeypatch.setattr(quellen, "webdav_liste", liste)
+    monkeypatch.setattr(quellen, "webdav_ordner_finden", suchen)
+    kk.opt["drive_ordner"] = "/Alt/Gesundheit"
+    meldungen = []
+    asyncio.run(kk._drive(meldungen))
+    assert gelesen["ordner"] == ["/Alt/Gesundheit", "/home/Drive/07 Gesundheit", "/Familie/07 Gesundheit"]
+    st = kk.status["quellen"]["drive"]
+    assert st["zustand"] == "ok" and st["ordnerstruktur"] and not st["automatisch"]
+    assert st["zentral"] == ["/home/Drive/07 Gesundheit", "/Familie/07 Gesundheit"] and st["fehlend"] == ["/Alt/Gesundheit"]
+    assert any("austragen" in m for m in meldungen)
+
+    # ohne peBs Ordnerstruktur und ohne Eintrag: wie bisher selbst suchen
+    async def ohne(hass, themen, gemeinsam_zuerst=False):
+        return None
+
+    async def gefunden(hass, zugang):
+        return ["/home/Drive/Gesundheit"]
+
+    monkeypatch.setattr(ablageorte, "ordner_fuer", ohne)
+    monkeypatch.setattr(quellen, "webdav_ordner_finden", gefunden)
+    kk.opt["drive_ordner"] = ""
+    kk.daten.pop("drive_gefunden", None)
+    asyncio.run(kk._drive([]))
+    assert gelesen["ordner"] == ["/home/Drive/Gesundheit"] and kk.status["quellen"]["drive"]["automatisch"]

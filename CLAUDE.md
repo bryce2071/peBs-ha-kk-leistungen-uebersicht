@@ -21,6 +21,10 @@
 
 - Reine Logik ohne Home Assistant (testbar mit `python -m pytest tests`): `pdf_lesen.py` (Textstücke mit Position), `zellen.py` (Datum, Zellen, Leistungserbringer, Diagnosen, Codes, Wirkstärke, Dosierung), `leistungsauskunft.py` (Spalten über Positionen, sonst Textweg), `patientenquittung.py`, `medikationsliste.py`, `krankmeldung.py`, `erkennen.py` (welches Dokument), `kommunikation.py` (Grund, Richtung, Kanal), `kalender.py` (Feiertage, Arbeitstage, Einträge des Kalenders „Gesundheit“), `auswertung.py` (Zusammenführen, Medikamente mit Dosisänderungen, Erkrankungen, Ärzte, Zahn-Bonus, Kosten, Krankmeldungen, Hinweise), `wissen.py` (Wirkstoffliste, ICD-Kapitel, Fachgruppen, Hilfsmittelgruppen, Quellen mit Stand), `nachschlagen.py` (unbekannte Mittel bei Wikipedia oder per KI-Aufgabe nachschlagen).
 - Home-Assistant-Teil: `koordinator.py` (Abläufe, Speicher, Personen, Dienste), `quellen.py` (Ordner, Paperless, WebDAV, IMAP), `__init__.py` (Dienste, Websocket `pebs_kk_leistungen/daten` und `/abonnieren`, Hochladen), `config_flow.py`, `sensor.py`, `button.py`, `calendar.py`, `diagnostics.py`, Karte in `frontend/`.
+- Drive-Ordner ab 1.8.0 zentral: `ablageorte.py` (gleiche Datei in peBs Kontoauszüge, Versicherungen und Strom & Wasser
+  – dort mitziehen) fragt `pebs_ordnerstruktur.ablageorte` nach den Ordnern der Themen in `const.DRIVE_THEMEN`;
+  eingetragene Ordner kommen dazu, die eigene Namenssuche nur ohne beides. `quellen.webdav_liste` überspringt fehlende
+  Ordner (`fehlend`) – Fehler erst, wenn keiner da ist.
 - `tests/ha_attrappe.py` bildet die genutzten Home-Assistant-Schnittstellen nach, damit `koordinator.py` ohne Home Assistant getestet werden kann.
 - Ändert sich das Auslesen so, dass alte Ergebnisse falsch wären: `LESER_VERSION` in `const.py` erhöhen – dann werden alle Dokumente neu gelesen.
 - Angaben in `wissen.py` (Anwendungen, Zuschüsse, Fristen) immer mit Quelle und Stand pflegen; Texte sachlich, keine Therapie- oder Dosierungsempfehlungen.

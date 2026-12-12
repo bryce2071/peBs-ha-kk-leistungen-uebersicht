@@ -22,8 +22,9 @@ Synology Drive (WebDAV), mailbox (IMAP). German user interface. Not medical advi
   Datei in Paperless ab und gibt sie nach der Texterkennung sofort hierher weiter; die Person wird erkannt (sonst am
   Dokument zuordnen). Ohne den Assistenten lädt die Karte selbst hoch.
 - **Dokumente holen:** hochladen direkt in der Karte (Ziehen & Ablegen), aus **Paperless-ngx** (Volltextsuche,
-  Zugang aus der vorhandenen Integration), aus Ordnern in **Synology Drive** (über die WebDAV-Integration, passende
-  Ordner werden auf Wunsch selbst gesucht) und als PDF-Anhang aus dem **Mailpostfach** (IMAP-Integration, nur
+  Zugang aus der vorhandenen Integration), aus Ordnern in **Synology Drive** (über die WebDAV-Integration; welche Ordner,
+  sagt **peBs Ordnerstruktur** – Themen Gesundheit und Krankenversicherung in allen Bereichen –, eingetragene kommen
+  dazu, ohne beides werden passende Ordner selbst gesucht) und als PDF-Anhang aus dem **Mailpostfach** (IMAP-Integration, nur
   lesend). Hochgeladene Dateien lassen sich auf Knopfdruck zusätzlich an Paperless senden.
 - **Erkannte Unterlagen:** Leistungsauskunft (Krankenhaus, Zahnarzt, Ärzte, Arzneimittel, Hilfsmittel – auch über
   viele Seiten mit mehrzeiligen Zellen), Patientenquittung (Kosten, Zuzahlungen, auch aus der Texterkennung),

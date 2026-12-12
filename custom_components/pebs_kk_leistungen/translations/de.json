@@ -36,7 +36,7 @@
           "paperless_eintrag": "Zugang aus der Integration Paperless-ngx (das Token wird nicht kopiert).",
           "paperless_suche": "Volltextsuche nach Leistungsauskunft, Patientenquittung, Medikationsliste. Krankmeldungen (AU) und Schreiben der Kasse werden zusätzlich gesucht.",
           "webdav_eintrag": "Zugang aus der Integration WebDAV (z. B. Synology Drive).",
-          "drive_ordner": "Ein Ordner je Zeile oder mit Komma getrennt, z. B. /home/Drive/Krankenkasse. Leer = passende Ordner automatisch suchen (Namen wie Krankenkasse, Gesundheit, Arzt, Krankmeldung).",
+          "drive_ordner": "Ein Ordner je Zeile oder mit Komma getrennt, z. B. /home/Drive/Krankenkasse – zusätzlich zu den Ordnern aus peBs Ordnerstruktur (Gesundheit, Krankenversicherung in allen Bereichen). Leer und ohne peBs Ordnerstruktur = passende Ordner automatisch suchen (Namen wie Krankenkasse, Gesundheit, Arzt, Krankmeldung).",
           "imap_eintrag": "Zugang aus der Integration IMAP – gelesen werden nur Mails von/an die Kasse und PDF-Anhänge mit Leistungsdaten; nichts wird verändert.",
           "intervall_stunden": "Stunden zwischen zwei Durchläufen."
         }
@@ -104,7 +104,7 @@
           "paperless_eintrag": "Zugang aus der Integration Paperless-ngx (das Token wird nicht kopiert).",
           "paperless_suche": "Volltextsuche nach Leistungsauskunft, Patientenquittung, Medikationsliste. Krankmeldungen (AU) und Schreiben der Kasse werden zusätzlich gesucht.",
           "webdav_eintrag": "Zugang aus der Integration WebDAV (z. B. Synology Drive).",
-          "drive_ordner": "Ein Ordner je Zeile oder mit Komma getrennt, z. B. /home/Drive/Krankenkasse. Leer = passende Ordner automatisch suchen (Namen wie Krankenkasse, Gesundheit, Arzt, Krankmeldung).",
+          "drive_ordner": "Ein Ordner je Zeile oder mit Komma getrennt, z. B. /home/Drive/Krankenkasse – zusätzlich zu den Ordnern aus peBs Ordnerstruktur (Gesundheit, Krankenversicherung in allen Bereichen). Leer und ohne peBs Ordnerstruktur = passende Ordner automatisch suchen (Namen wie Krankenkasse, Gesundheit, Arzt, Krankmeldung).",
           "imap_eintrag": "Zugang aus der Integration IMAP – gelesen werden nur Mails von/an die Kasse und PDF-Anhänge mit Leistungsdaten; nichts wird verändert.",
           "intervall_stunden": "Stunden zwischen zwei Durchläufen."
         }

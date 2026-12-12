@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_kk_leistungen"
 NAME = "peBs Krankenkassenleistungen"
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 REPO = "https://github.com/bryce2071/peBs-ha-kk-leistungen-uebersicht"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -91,5 +91,7 @@ PAPERLESS_SEITE = 100
 PAPERLESS_MAX = 400
 DRIVE_MAX_DATEIEN = 400
 DRIVE_TIEFE = 4
+# Themen in peBs Ordnerstruktur (Dienst „ablageorte“), deren Ordner diese Integration in Synology Drive liest
+DRIVE_THEMEN = ["gesundheit", "versicherungen/kranken"]
 IMAP_MAX_NEU = 150
 ZEITLIMIT_S = 90
