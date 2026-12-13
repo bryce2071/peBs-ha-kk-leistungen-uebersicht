@@ -533,7 +533,7 @@ class KKLeistungen:
                                "dok_bis": zr.get("bis")})
             for i, kmel in enumerate(d.get("krankmeldungen") or []):
                 km.append({**kmel, "person": p, "id": f"{k}#{i}", "dok": k, "url": d.get("url"),
-                           "titel": d.get("titel")})
+                           "titel": d.get("titel"), "quelle": d.get("quelle")})
             if d.get("kommunikation"):
                 komm.append({**d["kommunikation"], "person": d["kommunikation"].get("person") or p, "dok": k})
             if p and stand:
@@ -829,10 +829,22 @@ class KKLeistungen:
                 "ignoriert": sum(1 for d in self.daten["dokumente"].values() if d.get("art") == "irrelevant"),
                 "nicht_lesbar": sum(1 for d in self.daten["dokumente"].values() if d.get("art") == "fehler"),
                 "personen": len(self._personen()), "krankmeldungen_eigen": len(self.daten["krankmeldungen"]),
+                "krankmeldungen": self._km_zaehlwerte(),
                 "kommunikation": len(self.daten["kommunikation"]),
                 "recherche": {"art": self._recherche_art() or "aus", "nachgeschlagen": len(self.daten["ki"]),
                               "gefunden": sum(1 for v in self.daten["ki"].values() if v.get("gefunden", True)),
                               "wirkstoff_bekannt": sum(1 for v in self.daten["ki"].values() if v.get("bekannt"))}}
+
+    def _km_zaehlwerte(self) -> dict[str, Any]:
+        """Krankmeldungen nur als Zahlen: Bescheinigungen, Doppelte, Tage je Jahr – ohne Namen, Daten oder Diagnosen."""
+        km = ((self.ergebnis.get("auswertung") or {}).get(auswertung.ALLE) or {}).get("krankmeldungen") or {}
+        g = km.get("gesamt") or {}
+        return {"dokumente": sum(1 for d in self.daten["dokumente"].values() if d.get("art") == "krankmeldung"),
+                **{s: g.get(s) for s in ("bescheinigungen", "faelle", "tage", "arbeitstage", "doppelte_belege",
+                                         "ueberlappende_tage", "ohne_person", "zeitraum_aus_dateiname")},
+                "unsicher": sum(1 for k in km.get("liste") or [] if k.get("unsicher")),
+                "je_jahr": {j["jahr"]: {"bescheinigungen": j["bescheinigungen"], "tage": j["tage"]}
+                            for j in km.get("jahre") or []}}
 
     async def async_probelauf(self, text: str, titel: str) -> dict[str, Any]:
         erg = await self.hass.async_add_executor_job(erkennen.lesen, None, text, {"titel": titel}, self.heute())

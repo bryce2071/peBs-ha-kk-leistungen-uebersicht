@@ -44,6 +44,11 @@ def test_ordner_und_personen(kk):
     arten = {d["art"] for d in kk.ergebnis["dokumente"]}
     assert arten == {"leistungsauskunft", "krankmeldung"}
     assert kk.status["quellen"]["ordner"]["dateien"] == 2
+    # Diagnose: Krankmeldungen nur als Zählwerte
+    z = kk.diagnose()["krankmeldungen"]
+    assert (z["dokumente"], z["bescheinigungen"], z["doppelte_belege"], z["ohne_person"]) == (1, 1, 0, 0)
+    assert z["je_jahr"] == {"2025": {"bescheinigungen": 1, "tage": 5}}
+    json.dumps(kk.diagnose())
 
 
 def test_hochladen_und_zuordnen(kk):

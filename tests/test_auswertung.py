@@ -125,6 +125,56 @@ def test_krankheitsfaelle_nur_je_person():
     assert erg["gesamt"]["faelle"] == 2 and erg["gesamt"]["tage"] == 5 + 5 + 2
 
 
+def test_doppelte_krankmeldungen_zaehlen_einmal():
+    km = [
+        {"id": "drive#0", "person": "p1", "von": "2026-03-02", "bis": "2026-03-06", "unsicher": True,
+         "dok": "drive:a", "titel": "AU a.pdf", "quelle": "drive"},
+        {"id": "paperless#0", "person": "p1", "von": "2026-03-02", "bis": "2026-03-06", "art": "erst",
+         "diagnosen": [{"icd": "J06.9"}], "dok": "paperless:1", "titel": "AU a", "quelle": "paperless", "url": "u"},
+        {"id": "ohne#0", "person": "", "von": "2026-03-02", "bis": "2026-03-06", "diagnosen": [{"icd": "R51"}],
+         "dok": "paperless:2", "quelle": "paperless"},  # Kopie ohne Person → zählt zu p1
+        # Ausfertigungen für Arbeitgeber und Versicherte
+        {"id": "ag#0", "person": "p1", "von": "2026-03-16", "bis": "2026-03-20", "dok": "drive:ag", "quelle": "drive"},
+        {"id": "an#0", "person": "p1", "von": "2026-03-16", "bis": "2026-03-20", "dok": "drive:an", "quelle": "drive"},
+        # überlappende Folgebescheinigung: der 20.03. zählt nur einmal
+        {"id": "folge#0", "person": "p1", "von": "2026-03-20", "bis": "2026-03-24", "art": "folge"},
+    ]
+    erg = auswertung.krankmeldungen_bilden(km, "BW", HEUTE)
+    g = erg["gesamt"]
+    assert g["bescheinigungen"] == 3 and g["doppelte_belege"] == 3 and g["ohne_person"] == 0
+    assert g["tage"] == 5 + 9 and g["arbeitstage"] == 5 + 7 and g["ueberlappende_tage"] == 1 and g["faelle"] == 2
+    erste = next(k for k in erg["liste"] if k["von"] == "2026-03-02")
+    assert erste["id"] == "paperless#0" and erste["person"] == "p1" and erste["art"] == "erst"
+    assert [b["dok"] for b in erste["belege"]] == ["paperless:1", "paperless:2", "drive:a"]
+    assert erste["belege"][0] == {"id": "paperless#0", "dok": "paperless:1", "titel": "AU a", "url": "u",
+                                  "quelle": "paperless"}
+    assert [d["icd"] for d in erste["diagnosen"]] == ["J06.9", "R51"] and erste["doppelt"] == 2
+    j = {x["jahr"]: x for x in erg["jahre"]}
+    assert j["2026"]["tage"] == 14 and j["2026"]["bescheinigungen"] == 3 and erg["monate"]["3"] == 14
+    # mehrfach zusammenfassen ändert nichts
+    einmal = auswertung.krankmeldungen_zusammenfassen(km)
+    assert auswertung.krankmeldungen_zusammenfassen(einmal) == einmal
+
+
+def test_kopie_ohne_person_nur_bei_eindeutigem_original():
+    km = [{"id": "a", "person": "p1", "von": "2026-03-02", "bis": "2026-03-03"},
+          {"id": "b", "person": "p2", "von": "2026-03-02", "bis": "2026-03-03"},
+          {"id": "c", "person": "", "von": "2026-03-02", "bis": "2026-03-03"}]
+    aus = auswertung.krankmeldungen_zusammenfassen(km)
+    assert sorted((k["id"], k["person"]) for k in aus) == [("a", "p1"), ("b", "p2"), ("c", "")]
+    g = auswertung.krankmeldungen_bilden(km, "BW", HEUTE)["gesamt"]
+    assert g["tage"] == 6 and g["ohne_person"] == 1 and g["doppelte_belege"] == 0  # Tage je Person
+
+
+def test_kopie_ohne_person_zaehlt_bei_der_person():
+    km = [{"id": "a", "person": P, "von": "2026-03-02", "bis": "2026-03-04", "dok": "drive:a"},
+          {"id": "b", "person": "", "von": "2026-03-02", "bis": "2026-03-04", "dok": "paperless:b"}]
+    erg = auswertung.auswerten([], km, [], {P: {"name": "Max Muster"}}, {}, [], {}, HEUTE)
+    for p in (P, "alle"):
+        g = erg["personen"][p]["krankmeldungen"]["gesamt"]
+        assert (g["bescheinigungen"], g["tage"], g["doppelte_belege"], g["ohne_person"]) == (1, 3, 1, 0)
+
+
 def test_kategorie_ohne_diagnosetext():
     assert auswertung._kategorie_name(["", " "], "I10") == "I10"
     assert auswertung._kategorie_name(["Essentielle Hypertonie: Ohne Angabe", ""], "I10") == "Essentielle Hypertonie"

@@ -686,7 +686,67 @@ def kosten_bilden(zeilen: list[dict[str, Any]], summen: list[dict[str, Any]]) ->
 
 # ---------------------------------------------------------------- Krankmeldungen
 
+def _beleg(k: dict[str, Any]) -> dict[str, Any]:
+    b = {"id": k.get("id"), "dok": k.get("dok"), "titel": k.get("titel"), "url": k.get("url"),
+         "quelle": k.get("quelle"), "manuell": bool(k.get("manuell"))}
+    return {s: v for s, v in b.items() if v not in (None, "", False)}
+
+
+def _beleg_rang(k: dict[str, Any]) -> tuple:
+    """Welche Kopie die Angaben liefert: sicher gelesen, mit Person, eigener Eintrag, mit Diagnosen, mit Art."""
+    return (bool(k.get("unsicher")), not k.get("person"), not k.get("manuell"), not k.get("diagnosen"),
+            not k.get("art"), str(k.get("id") or ""))
+
+
+def krankmeldungen_zusammenfassen(km: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Dieselbe Krankmeldung aus mehreren Dokumenten nur einmal: gleiche Person und gleicher Zeitraum (z. B. in
+    Synology Drive und Paperless abgelegt oder die Ausfertigungen für Arbeitgeber und Versicherte). Eine Krankmeldung
+    ohne Person mit genau dem Zeitraum der Krankmeldung von genau einer Person zählt zu dieser. Die Kopien stehen als
+    `belege` an der Krankmeldung, `doppelt` zählt die zusätzlichen. Mehrfach aufgerufen ändert sich nichts."""
+    def zeitraum(k: dict[str, Any]) -> tuple[str, str]:
+        return str(k["von"])[:10], str(k.get("bis") or k["von"])[:10]
+
+    gueltig = [k for k in km if _d(k.get("von"))]
+    personen_je_zeitraum: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for k in gueltig:
+        if k.get("person"):
+            personen_je_zeitraum[zeitraum(k)].add(k["person"])
+    gruppen: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    for k in gueltig:
+        p = k.get("person") or ""
+        kandidaten = personen_je_zeitraum.get(zeitraum(k)) or set()
+        if not p and len(kandidaten) == 1:
+            p = next(iter(kandidaten))
+        gruppen.setdefault((p, *zeitraum(k)), []).append(k)
+    aus = []
+    for (p, _von, _bis), gruppe in gruppen.items():
+        gruppe = sorted(gruppe, key=_beleg_rang)
+        haupt = {**gruppe[0], "person": p}
+        belege: list[dict[str, Any]] = []
+        for k in gruppe:
+            for b in k.get("belege") or [_beleg(k)]:
+                if b not in belege:
+                    belege.append(b)
+        if len(belege) > 1:
+            haupt["belege"], haupt["doppelt"] = belege, len(belege) - 1
+            diagnosen = list(haupt.get("diagnosen") or [])
+            for k in gruppe[1:]:
+                diagnosen += [d for d in k.get("diagnosen") or [] if d.get("icd") not in {x.get("icd") for x in
+                                                                                        diagnosen}]
+            if diagnosen:
+                haupt["diagnosen"] = diagnosen[:6]
+            for feld in ("art", "festgestellt", "notiz"):
+                if not haupt.get(feld):
+                    wert = next((k.get(feld) for k in gruppe if k.get(feld)), None)
+                    if wert:
+                        haupt[feld] = wert
+            haupt["arbeitsunfall"] = any(k.get("arbeitsunfall") for k in gruppe)
+        aus.append(haupt)
+    return aus
+
+
 def krankmeldungen_bilden(km: list[dict[str, Any]], land: str, heute: str) -> dict[str, Any]:
+    km = krankmeldungen_zusammenfassen(km)
     liste = []
     for k in sorted(km, key=lambda k: k.get("von") or ""):
         von, bis = _d(k.get("von")), _d(k.get("bis") or k.get("von"))
@@ -721,19 +781,30 @@ def krankmeldungen_bilden(km: list[dict[str, Any]], land: str, heute: str) -> di
         f["diagnosen"] = sorted(f["diagnosen"])
         f["ueber_6_wochen"] = f["tage"] > 42
         f["nahe_6_wochen"] = 35 <= f["tage"] <= 42
+    # Krankheitstage: jeder Tag zählt je Person nur einmal, auch wenn sich Bescheinigungen überschneiden
+    tage_je_person: dict[str, set[date]] = defaultdict(set)
+    for k in liste:
+        a, b = _d(k["von"]), _d(k.get("bis") or k["von"])
+        tag, ende = min(a, b), max(a, b)
+        while tag <= ende:
+            tage_je_person[k.get("person") or ""].add(tag)
+            tag += timedelta(days=1)
     jahre: dict[str, dict[str, Any]] = {}
     monate = Counter()
+    gesamt_tage = gesamt_arbeitstage = 0
+    for tage_set in tage_je_person.values():
+        for tag in tage_set:
+            e = jahre.setdefault(str(tag.year), {"jahr": str(tag.year), "bescheinigungen": 0, "tage": 0,
+                                                 "arbeitstage": 0, "faelle": 0})
+            e["tage"] += 1
+            gesamt_tage += 1
+            if kalender.ist_arbeitstag(tag, land):
+                e["arbeitstage"] += 1
+                gesamt_arbeitstage += 1
+            monate[tag.month] += 1
     for k in liste:
-        for j, t in k["je_jahr"].items():
-            e = jahre.setdefault(j, {"jahr": j, "bescheinigungen": 0, "tage": 0, "arbeitstage": 0, "faelle": 0})
-            e["tage"] += t["tage"]
-            e["arbeitstage"] += t["arbeitstage"]
         jahre.setdefault(k["von"][:4], {"jahr": k["von"][:4], "bescheinigungen": 0, "tage": 0, "arbeitstage": 0,
                                         "faelle": 0})["bescheinigungen"] += 1
-        tag = _d(k["von"])
-        while tag <= _d(k["bis"]):
-            monate[tag.month] += 1
-            tag += timedelta(days=1)
     for f in faelle:
         jahre.setdefault(f["von"][:4], {"jahr": f["von"][:4], "bescheinigungen": 0, "tage": 0, "arbeitstage": 0,
                                         "faelle": 0})["faelle"] += 1
@@ -746,12 +817,15 @@ def krankmeldungen_bilden(km: list[dict[str, Any]], land: str, heute: str) -> di
         if f["bis"] >= grenze:
             for d in f["diagnosen"]:
                 gleiche[d] += f["tage"]
-    gesamt_tage = sum(k["tage"] for k in liste)
     return {
         "liste": list(reversed(liste)), "faelle": list(reversed(faelle)),
         "jahre": [jahre[j] for j in sorted(jahre)], "monate": {str(m): monate.get(m, 0) for m in range(1, 13)},
         "gesamt": {"bescheinigungen": len(liste), "faelle": len(faelle), "tage": gesamt_tage,
-                   "arbeitstage": sum(k["arbeitstage"] for k in liste),
+                   "arbeitstage": gesamt_arbeitstage,
+                   "doppelte_belege": sum(k.get("doppelt") or 0 for k in liste),
+                   "ueberlappende_tage": sum(k["tage"] for k in liste) - gesamt_tage,
+                   "ohne_person": sum(1 for k in liste if not k.get("person")),
+                   "zeitraum_aus_dateiname": sum(1 for k in liste if k.get("zeitraum_aus") == "dateiname"),
                    "dieses_jahr": jahre.get(j_heute, {}).get("tage", 0),
                    "dieses_jahr_arbeitstage": jahre.get(j_heute, {}).get("arbeitstage", 0),
                    "letztes_jahr": jahre.get(j_vor, {}).get("tage", 0),
@@ -769,6 +843,8 @@ def auswerten(zeilen: list[dict[str, Any]], krankmeldungen: list[dict[str, Any]]
               personen: dict[str, dict[str, Any]], datenstaende: dict[str, str], summen: list[dict[str, Any]],
               eingaben: dict[str, Any], heute: str, land: str = "BW") -> dict[str, Any]:
     zeilen = zusammenfuehren(zeilen)
+    # vor dem Aufteilen je Person: eine Kopie ohne Person kann so der Person ihres Originals zugeordnet werden
+    krankmeldungen = krankmeldungen_zusammenfassen(krankmeldungen)
     verz = erbringer_verzeichnis(zeilen)
     icd_texte: dict[str, str] = {}
     for z in zeilen:

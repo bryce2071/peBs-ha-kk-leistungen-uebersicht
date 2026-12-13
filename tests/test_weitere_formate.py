@@ -57,11 +57,15 @@ def test_krankmeldung():
     assert km == [{"quelle_art": "au", "art": "erst", "arbeitsunfall": False, "unsicher": False,
                    "von": "2025-10-27", "bis": "2025-10-31", "festgestellt": "2025-10-27",
                    "diagnosen": [{"icd": "J06.9", "s": "G", "seite": "", "t": ""}]}]
-    # Nur Titel (Scan ohne Text)
+    # Nur Titel (Scan ohne Text): ein ausdrücklicher Zeitraum im Dateinamen gilt als sicher
     km = krankmeldung.lesen("", "AU Max Muster 2023-11-29 bis 30", HEUTE)
-    assert (km[0]["von"], km[0]["bis"], km[0]["unsicher"]) == ("2023-11-29", "2023-11-30", True)
+    assert (km[0]["von"], km[0]["bis"], km[0]["unsicher"], km[0]["zeitraum_aus"]) == (
+        "2023-11-29", "2023-11-30", False, "dateiname")
     km = krankmeldung.lesen("", "AU 2023-11-29 bis 03", HEUTE)
     assert km[0]["bis"] == "2023-12-03"
+    # nur ein Datum im Titel (ohne Text): bleibt „unsicher“
+    km = krankmeldung.lesen("", "AU 2023-11-29", HEUTE)
+    assert (km[0]["von"], km[0]["bis"], km[0]["unsicher"]) == ("2023-11-29", "2023-11-29", True)
     # Liste von AU-Zeiten
     liste = "Bescheinigung über Arbeitsunfähigkeitszeiten\n02.02.2024 - 09.02.2024\n10.10.2024 bis 11.10.2024"
     km = krankmeldung.lesen(liste, "", HEUTE)
@@ -69,6 +73,61 @@ def test_krankmeldung():
     assert krankmeldung.ist_krankmeldung("", "Krankmeldung Max")
     erg = erkennen.lesen(None, beispiele.AU_TEXT, {"titel": "AU"}, HEUTE)
     assert erg["art"] == "krankmeldung" and erg["kopf"]["kvnr"] == "X123456789"
+
+
+def test_zeitraum_aus_dem_dateinamen():
+    z = krankmeldung.titel_zeitraum
+    assert z("AU Max 2025-03-10 bis 2025-03-14.pdf") == ("2025-03-10", "2025-03-14")
+    assert z("AU 2025-03-10 – 2025-03-14") == ("2025-03-10", "2025-03-14")
+    assert z("AU 2025-03-10 bis 14.pdf") == ("2025-03-10", "2025-03-14")
+    assert z("AU 2025-03-28 bis 04-02") == ("2025-03-28", "2025-04-02")
+    assert z("AU 2025-12-29 bis 02") == ("2025-12-29", "2026-01-02")
+    assert z("Krankmeldung 10.03.2025 - 14.03.2025") == ("2025-03-10", "2025-03-14")
+    assert z("Krankmeldung 29.12. bis 02.01.2026") == ("2025-12-29", "2026-01-02")
+    # Kein Zeitraum: einzelnes Datum, Zeitpunkt des Scans, Nummer einer Kopie, rückwärts, über ein Jahr
+    for titel in ("AU 2025-03-10.pdf", "AU Max 2025-03-14 07-43.pdf", "Scan 2025-03-10-12-30.pdf",
+                  "AU 2025-03-10 - 2.pdf", "AU 2025-03-14 bis 2025-03-10", "AU 2023-01-01 bis 2025-03-10", ""):
+        assert z(titel) == (None, None), titel
+    # Der Zeitraum im Dateinamen gilt vor dem Text; das Gelesene bleibt zum Vergleich
+    km = krankmeldung.lesen(beispiele.AU_TEXT, "AU Max Muster 2025-10-27 bis 2025-11-02.pdf", HEUTE)[0]
+    assert (km["von"], km["bis"], km["zeitraum_aus"], km["unsicher"]) == ("2025-10-27", "2025-11-02", "dateiname",
+                                                                          False)
+    assert km["zeitraum_text"] == {"von": "2025-10-27", "bis": "2025-10-31"} and km["art"] == "erst"
+    # Stimmt der Text mit dem Dateinamen überein, gibt es nichts zu vergleichen
+    km = krankmeldung.lesen(beispiele.AU_TEXT, "AU 2025-10-27 bis 31", HEUTE)[0]
+    assert km["zeitraum_aus"] == "dateiname" and "zeitraum_text" not in km
+    # Unsicher gelesener Scan: der Dateiname entscheidet
+    scan = "Arbeitsunfähigkeitsbescheinigung\nX Folgebescheinigung\n10.03.25 | 10.03.2025\n"
+    km = krankmeldung.lesen(scan, "AU 2025-03-10 bis 2025-03-21 2025-03-10 12-21.pdf", HEUTE)[0]
+    assert (km["von"], km["bis"], km["unsicher"], km["art"]) == ("2025-03-10", "2025-03-21", False, "folge")
+    assert "zeitraum_text" not in km
+    # Nur der Scan-Zeitpunkt im Namen: das Gelesene bleibt
+    km = krankmeldung.lesen(beispiele.AU_TEXT, "AU Max Muster 2025-10-31 07-43.pdf", HEUTE)[0]
+    assert (km["von"], km["bis"]) == ("2025-10-27", "2025-10-31") and "zeitraum_aus" not in km
+
+
+def test_schreiben_ist_keine_krankmeldung():
+    brief = ("Musterkasse – Postfach 12 34 – 12345 Musterstadt\nHerrn Max Muster\n\nIhre Arbeitsunfähigkeit\n\n"
+             "Sehr geehrter Herr Muster,\nSie sind seit dem 03.03.2025 arbeitsunfähig. Nach sechs Wochen zahlen wir "
+             "Krankengeld. Achten Sie bitte darauf, dass jede Folgebescheinigung lückenlos anschließt; die "
+             "Arbeitsunfähigkeitsbescheinigung schickt die Praxis elektronisch.\n\nMit freundlichen Grüßen\n"
+             "Ihre Musterkasse\n")
+    assert krankmeldung.ist_schreiben(brief) and not krankmeldung.ist_krankmeldung(brief, "Brief der Kasse")
+    erg = erkennen.lesen(None, brief, {"titel": "2025-03-20 Musterkasse Krankengeld Informationen.pdf"}, HEUTE)
+    assert erg["art"] == "sonstiges" and erg["krankmeldungen"] == []
+    # ohne Anrede (schlecht erkannter Text), aber eindeutiger Titel
+    ocr = "Informationen zum Krankengeld\nArbeitsunfähigkeitsbescheinigung\n20.03.2025\n"
+    assert not krankmeldung.ist_krankmeldung(ocr, "2025-03-20 Kasse Krankengeld Informationen.pdf")
+    assert krankmeldung.ist_krankmeldung(ocr, "AU Krankengeld 2025-03-20.pdf")  # „AU“ im Titel: Bescheinigung
+    # Liste von AU-Zeiten als Brief der Kasse bleibt eine Krankmeldung
+    liste = ("Sehr geehrter Herr Muster,\nBescheinigung über Arbeitsunfähigkeitszeiten\n02.02.2024 - 09.02.2024\n"
+             "Mit freundlichen Grüßen\nIhre Musterkasse")
+    assert krankmeldung.ist_krankmeldung(liste, "")
+    assert [(k["von"], k["bis"]) for k in krankmeldung.lesen(liste, "", HEUTE)] == [("2024-02-02", "2024-02-09")]
+    # Bescheinigung mit Anschreiben: die Felder des Vordrucks entscheiden
+    mit_brief = "Sehr geehrter Herr Muster,\nanbei die Bescheinigung.\nMit freundlichen Grüßen\n\n" + beispiele.AU_TEXT
+    assert krankmeldung.ist_krankmeldung(mit_brief, "")
+    assert krankmeldung.lesen(mit_brief, "", HEUTE)[0]["von"] == "2025-10-27"
 
 
 def test_kalender():

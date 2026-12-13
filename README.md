@@ -49,7 +49,10 @@ Synology Drive (WebDAV), mailbox (IMAP). German user interface. Not medical advi
 - **Zahnarzt:** Kontrolle je Kalenderjahr als **Bonusheft-Kette**, Zuschuss zum Zahnersatz bis Ende 2026 und ab 2027.
 - **Krankmeldungen:** aus Dokumenten (AU-Bescheinigungen, Listen von AU-Zeiten) oder von Hand eingetragen;
   **Krankheitstage je Jahr** (Kalender- und Arbeitstage mit den Feiertagen des Bundeslands), Krankheitsfälle
-  (zusammenhängende Krankmeldungen), längster Fall, Hinweise zur 6-Wochen-Grenze.
+  (zusammenhängende Krankmeldungen), längster Fall, Hinweise zur 6-Wochen-Grenze. **Doppelte zählen einmal**
+  (dieselbe AU in Drive und Paperless oder als Ausfertigung für Arbeitgeber und Versicherte), ein **Zeitraum im
+  Dateinamen** („AU 2025-03-10 bis 2025-03-14“) gilt vor dem Text, und **Schreiben der Kasse** (z. B. zum
+  Krankengeld) zählen nicht als Krankmeldung.
 - **Kommunikation mit der Kasse:** Mails von und an die Kasse, Nachrichten im Online-Postfach, Schreiben aus
   Paperless und eigene Einträge (z. B. Telefonate) mit Datum, Richtung, Weg und **Grund** – mit Filtern.
 - **Mehrere Personen:** automatisch über die Versichertennummer getrennt; weitere Personen lassen sich anlegen,
@@ -138,8 +141,17 @@ schicken. Sie wird einmal im Jahr aktualisiert und reicht bis zu 10 Jahre zurüc
 - **Dosisänderung:** Wechsel der Wirkstärke zwischen Verordnungsphasen; mit Dosierangabe der Medikationsliste auch
   die Tagesdosis. Abwechselnd verordnete Stärken gelten nicht als Änderung.
 - **Krankheitstage:** Kalendertage von Beginn bis Ende jeder Krankmeldung, Arbeitstage ohne Wochenenden und
-  gesetzliche Feiertage des Bundeslands; aneinander anschließende Krankmeldungen (auch über Wochenenden) einer
-  Person bilden einen Krankheitsfall.
+  gesetzliche Feiertage des Bundeslands; jeder Tag zählt je Person nur einmal, auch wenn sich Bescheinigungen
+  überschneiden. Aneinander anschließende Krankmeldungen (auch über Wochenenden) einer Person bilden einen
+  Krankheitsfall.
+- **Doppelte Krankmeldungen:** gleiche Person und gleicher Zeitraum = eine Bescheinigung mit mehreren Belegen. Eine
+  Kopie ohne Person zählt zu der Person, die genau diesen Zeitraum hat (nur wenn es genau eine ist).
+- **Zeitraum einer Krankmeldung:** ein ausdrücklicher Zeitraum im Dateinamen („2025-03-10 bis 2025-03-14“,
+  „2025-03-10 bis 14“, „10.03.2025 - 14.03.2025“) vor „arbeitsunfähig seit/bis“ im Text, dann vor den übrigen Daten;
+  ein einzelnes Datum im Namen (oft der Scan-Zeitpunkt) zählt nicht.
+- **Schreiben statt Krankmeldung:** Anrede oder ein Titel wie „Informationen“, aber keine Felder des AU-Vordrucks
+  („voraussichtlich arbeitsunfähig“, „festgestellt am“, „Ausfertigung …“) – dann kein Krankheitstag, sondern ein
+  Eintrag unter Kommunikation. Listen von AU-Zeiten der Kasse zählen weiter.
 - **Bonusheft:** eine Kontrolluntersuchung (BEMA 01) je Kalenderjahr; Zuschuss bis Ende 2026 60/70/75 %, ab 2027
   50/60/65 %.
 

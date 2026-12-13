@@ -5,7 +5,7 @@
  * Tooltip und Tabellenansicht zu jedem Diagramm.
  * Optionen: tab (Start-Reiter), person (Schlüssel oder person.xyz), titel.
  */
-const VERSION = "1.8.2";
+const VERSION = "1.9.0";
 const DOMAIN = "pebs_kk_leistungen";
 const HERKUNFT = "peBs Krankenkassenleistungen";
 const STATUS_SENSOR = "sensor.pebs_kk_status";
@@ -2145,6 +2145,10 @@ class PebsKKLeistungenKarte extends HTMLElement {
       krankmeldungen: [
         "Krankmeldungen aus Dokumenten (AU-Bescheinigungen, Listen von AU-Zeiten) oder von Hand eingetragen.",
         "Krankheitstage je Jahr als Kalender- und Arbeitstage (mit den Feiertagen des Bundeslands), Krankheitsfälle aus zusammenhängenden Krankmeldungen, der längste Fall und Hinweise zur 6-Wochen-Grenze.",
+        "<b>Doppelte zählen einmal:</b> Dieselbe Krankmeldung aus mehreren Dokumenten – z. B. in Synology Drive und in Paperless abgelegt oder die Ausfertigungen für Arbeitgeber und Versicherte – ist bei gleicher Person und gleichem Zeitraum <b>eine</b> Bescheinigung; die weiteren Belege stehen darunter. Eine Kopie ohne Person zählt zur Person, die genau diesen Zeitraum hat. Überschneiden sich Bescheinigungen, zählt jeder Tag je Person nur einmal.",
+        "<b>Zeitraum aus dem Dateinamen:</b> Steht im Namen ein Zeitraum („AU 2025-03-10 bis 2025-03-14“, „AU 2025-03-10 bis 14“ oder „10.03.2025 - 14.03.2025“), gilt er vor dem gelesenen Text; weicht der Text ab, steht das darunter. Ein einzelnes Datum im Namen ist oft nur der Zeitpunkt des Scans und zählt nicht.",
+        "<b>Schreiben sind keine Krankmeldung:</b> Briefe über eine Krankmeldung, z. B. der Kasse zum Krankengeld (Anrede oder Titel wie „Informationen“, aber keine Felder des AU-Vordrucks), zählen nicht – sie stehen unter Kommunikation. Listen von AU-Zeiten der Kasse zählen weiter.",
+        "Krankmeldungen ohne Person zählen nur bei „Alle“ – unter <b>Dokumente</b> einer Person zuordnen.",
         "Unter jeder Krankmeldung: <b>Kopieren</b>, <b>Teilen</b>, <b>Als Aufgabe</b> und <b>Claude fragen</b>.",
       ],
       kommunikation: [
@@ -3275,19 +3279,26 @@ class PebsKKLeistungenKarte extends HTMLElement {
     const jahre = (km.jahre || []).slice().reverse();
     const mehrere = this._person === "alle" && this._aktivePersonen.length > 1;
     const faelle = (km.faelle || []).map((f) => `<tr><td>${zeitraum(f.von, f.bis)}${mehrere && f.person ? `<div class="klein">${esc(this._personName(f.person))}</div>` : ""}</td><td class="zahl">${fmtZahl(f.tage, 0)}</td><td class="zahl">${fmtZahl(f.arbeitstage, 0)}</td><td>${esc((f.diagnosen || []).join(", ") || "–")}</td><td class="zahl">${(f.bescheinigungen || []).length}</td><td>${f.ueber_6_wochen ? this._status("kritisch", "über 6 Wochen", "mdi:alert") : f.nahe_6_wochen ? this._status("pruefen", "nahe 6 Wochen", "mdi:alert-outline") : ""}</td></tr>`).join("");
-    const liste = (km.liste || []).map((k) => `<div class="km" data-anker="km:${esc(k.id)}">
+    const beleg = (b) => (b.manuell ? "eigener Eintrag" : `${b.url ? `<a href="${esc(b.url)}" target="_blank" rel="noopener">${esc(b.titel || "öffnen")}</a>` : esc(b.titel || "Dokument")}${b.quelle && QUELLE_NAME[b.quelle] ? ` (${esc(QUELLE_NAME[b.quelle])})` : ""}`);
+    const liste = (km.liste || []).map((k) => {
+      const weitere = (k.belege || []).filter((b) => b.id !== k.id);
+      return `<div class="km" data-anker="km:${esc(k.id)}">
         <div class="l-datum">${zeitraum(k.von, k.bis)}</div>
-        <div class="l-inhalt"><div class="l-kopf"><b>${tage(k.tage)}</b> <span class="klein">${fmtZahl(k.arbeitstage, 0)} Arbeitstage</span>${k.art ? this._chip(k.art === "folge" ? "Folgebescheinigung" : "Erstbescheinigung") : ""}${k.arbeitsunfall ? this._chip("Arbeitsunfall", "mdi:hard-hat", "verdacht") : ""}${k.unsicher ? this._chip("Daten prüfen", "mdi:alert-outline", "verdacht") : ""}${this._person === "alle" && this._aktivePersonen.length > 1 ? `<span class="klein">${esc(this._personName(k.person))}</span>` : ""}</div>
+        <div class="l-inhalt"><div class="l-kopf"><b>${tage(k.tage)}</b> <span class="klein">${fmtZahl(k.arbeitstage, 0)} Arbeitstage</span>${k.art ? this._chip(k.art === "folge" ? "Folgebescheinigung" : "Erstbescheinigung") : ""}${k.arbeitsunfall ? this._chip("Arbeitsunfall", "mdi:hard-hat", "verdacht") : ""}${k.unsicher ? this._chip("Daten prüfen", "mdi:alert-outline", "verdacht") : ""}${weitere.length ? this._chip(`${weitere.length + 1} Belege · zählt einmal`, "mdi:content-copy") : ""}${mehrere && !k.person && !k.manuell ? this._chip("ohne Person", "mdi:account-question-outline", "verdacht") : ""}${mehrere && k.person ? `<span class="klein">${esc(this._personName(k.person))}</span>` : ""}</div>
         ${(k.diagnosen || []).length ? `<div class="klein">Diagnose: ${k.diagnosen.map((d) => `<a class="icd" href="https://gesund.bund.de/icd-code-suche/${esc(d.icd.toLowerCase().replace(".", "-").slice(0, 5))}" target="_blank" rel="noopener">${esc(d.icd)}</a> ${esc(d.t || this._icdText(d.icd))}`).join(", ")}</div>` : ""}
         ${k.festgestellt ? `<div class="klein">festgestellt am ${datum(k.festgestellt)}</div>` : ""}${k.notiz ? `<div class="klein">${esc(k.notiz)}</div>` : ""}
-        <div class="klein quelle-zeile">${k.manuell ? `eigener Eintrag · <button class="link" data-aktion="km-loeschen" data-id="${esc(k.id)}">löschen</button>` : `${esc(QUELLE_ART[k.quelle_art] || "Dokument")}: ${k.url ? `<a href="${esc(k.url)}" target="_blank" rel="noopener">${esc(k.titel || "öffnen")}</a>` : esc(k.titel || "")}`}</div>${this._eintragWg(`km:${k.id}`, `Krankmeldung ${zeitraum(k.von, k.bis)}`, ".km", true)}</div></div>`).join("");
+        ${k.zeitraum_aus === "dateiname" ? `<div class="klein">Zeitraum aus dem Dateinamen${k.zeitraum_text ? ` – im Text steht ${zeitraum(k.zeitraum_text.von, k.zeitraum_text.bis)}` : ""}</div>` : ""}
+        <div class="klein quelle-zeile">${k.manuell ? `eigener Eintrag · <button class="link" data-aktion="km-loeschen" data-id="${esc(k.id)}">löschen</button>` : `${esc(QUELLE_ART[k.quelle_art] || "Dokument")}: ${beleg(k)}`}</div>
+        ${weitere.length ? `<div class="klein quelle-zeile">Auch abgelegt als ${weitere.map(beleg).join(" · ")}</div>` : ""}${this._eintragWg(`km:${k.id}`, `Krankmeldung ${zeitraum(k.von, k.bis)}`, ".km", true)}</div></div>`;
+    }).join("");
+    const zusammengefasst = [g.doppelte_belege ? `${mz(g.doppelte_belege, "doppelter Beleg", "doppelte Belege")} zusammengefasst` : "", g.ueberlappende_tage ? `${mz(g.ueberlappende_tage, "überlappender Tag", "überlappende Tage")} nur einmal gezählt` : "", g.ohne_person && mehrere ? `${mz(g.ohne_person, "Krankmeldung", "Krankmeldungen")} ohne Person – unter „Dokumente“ zuordnen` : ""].filter(Boolean).join(" · ");
     return `<div class="kacheln">${kacheln}</div>
       <div class="diagramm-raster">${this._karte("Krankheitstage je Jahr", this._kmJahre(this._wHalb), "Kalendertage – Arbeitstage im Tooltip und in der Tabelle")}
       ${Object.values(km.monate || {}).some((v) => v) ? this._karte("Krankheitstage nach Monat", this._saeulen({ labels: MONATE, reihen: [{ name: "Krankheitstage", farbe: this._farben[0], werte: MONATE.map((_, i) => km.monate[String(i + 1)] || 0) }], breite: this._wHalb, fmt: (v) => fmtZahl(v, 0) }), "über alle Jahre") : ""}</div>
       ${jahre.length ? `<h3>Je Jahr</h3><div class="tab-scroll"><table class="liste"><thead><tr><th>Jahr</th><th class="zahl">Bescheinigungen</th><th class="zahl">Fälle</th><th class="zahl">Kalendertage</th><th class="zahl">Arbeitstage</th></tr></thead><tbody>${jahre.map((j) => `<tr><td>${esc(j.jahr)}</td><td class="zahl">${fmtZahl(j.bescheinigungen, 0)}</td><td class="zahl">${fmtZahl(j.faelle, 0)}</td><td class="zahl">${fmtZahl(j.tage, 0)}</td><td class="zahl">${fmtZahl(j.arbeitstage, 0)}</td></tr>`).join("")}</tbody></table></div>
         <div class="klein">Arbeitstage: Montag bis Freitag ohne gesetzliche Feiertage in ${esc(this._d?.einstellungen?.land_name || "Baden-Württemberg")}.</div>` : ""}
       ${faelle ? `<h3>Krankheitsfälle</h3><div class="klein">Aneinander anschließende Krankmeldungen (auch über Wochenenden und Feiertage) zählen als ein Fall.</div><div class="tab-scroll"><table class="liste"><thead><tr><th>Zeitraum</th><th class="zahl">Tage</th><th class="zahl">Arbeitstage</th><th>Diagnosen</th><th class="zahl">Bescheinigungen</th><th></th></tr></thead><tbody>${faelle}</tbody></table></div>` : ""}
-      <h3>Krankmeldungen</h3><div class="km-liste">${liste || `<div class="leer klein">Noch keine Krankmeldungen. AU-Bescheinigungen werden in Paperless, Synology Drive und hochgeladenen Dateien erkannt – oder hier von Hand eingetragen.</div>`}</div>
+      <h3>Krankmeldungen</h3>${zusammengefasst ? `<div class="klein">${zusammengefasst}</div>` : ""}<div class="km-liste">${liste || `<div class="leer klein">Noch keine Krankmeldungen. AU-Bescheinigungen werden in Paperless, Synology Drive und hochgeladenen Dateien erkannt – oder hier von Hand eingetragen.</div>`}</div>
       <details class="neu" ${(km.liste || []).length ? "" : "open"}><summary>Krankmeldung eintragen</summary>
         <form data-form="krankmeldung" class="formular">
           ${this._personAuswahl("person", this._person !== "alle" ? this._person : "", "bitte wählen")}
