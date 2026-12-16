@@ -191,3 +191,31 @@ def test_drive_ordner_aus_ordnerstruktur(kk, monkeypatch):
     kk.daten.pop("drive_gefunden", None)
     asyncio.run(kk._drive([]))
     assert gelesen["ordner"] == ["/home/Drive/Gesundheit"] and kk.status["quellen"]["drive"]["automatisch"]
+
+
+def test_zuzahlungen(kk):
+    p = _person(kk)["key"]
+    jahr = int(kk.heute()[:4])
+    erg = asyncio.run(kk.async_zuzahlung_beleg({"datum": f"{jahr}-03-02", "person": p, "art": "arznei",
+                                                "preis": 80.0}))
+    assert erg["betrag"] == 8.0 and erg["berechnet"]  # 10 % von 80 € (bis 2026 und ab 2027 gleich)
+    with pytest.raises(ValueError):
+        asyncio.run(kk.async_zuzahlung_beleg({"datum": f"{jahr}-03-02", "art": "sonstige"}))
+    regel = "ab_2027" if jahr >= 2027 else "bis_2026"
+    asyncio.run(kk.async_zuzahlung_jahr({"jahr": jahr, "einnahmen": [{"name": "Gehalt", "betrag": 300.0}],
+                                         "kinder": 0, "partner": False}))
+    j = next(x for x in kk.ergebnis["zuzahlung"]["jahre"] if x["jahr"] == jahr)
+    assert j["grenze"] == 6.0 and j["status"] == "erreicht" and j["zu_viel"] == 2.0 and j["regel"] == regel
+    hinweise = kk.ergebnis["auswertung"]["alle"]["hinweise"]
+    assert any(h.get("id") == f"zz:{jahr}:erreicht" and h.get("tab") == "zuzahlung" for h in hinweise)
+    d = kk.diagnose()["zuzahlung"]
+    assert (d["belege"], d["jahre_eingestellt"], d["je_jahr"][str(jahr)]["zaehlen"]) == (1, 1, 1)
+    assert "Gehalt" not in json.dumps(kk.diagnose(), ensure_ascii=False)  # Diagnose nur mit Zählwerten
+    json.dumps(kk.ergebnis)
+    # Antrag gestellt → kein Hinweis mehr; dann alles wieder löschen
+    asyncio.run(kk.async_zuzahlung_jahr({"jahr": jahr, "antrag": "beantragt", "antrag_datum": f"{jahr}-12-01"}))
+    assert not any(str(h.get("id", "")).startswith(f"zz:{jahr}") for h in kk.ergebnis["auswertung"]["alle"]["hinweise"])
+    assert kk.daten["zuzahlung"]["jahre"][str(jahr)]["einnahmen"][0]["betrag"] == 300.0  # Teil-Speichern behält den Rest
+    asyncio.run(kk.async_zuzahlung_beleg({}, loeschen=erg["beleg"]))
+    asyncio.run(kk.async_zuzahlung_jahr({"jahr": jahr, "loeschen": True}))
+    assert kk.daten["zuzahlung"] == {"jahre": {}, "belege": {}}

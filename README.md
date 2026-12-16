@@ -53,6 +53,13 @@ Synology Drive (WebDAV), mailbox (IMAP). German user interface. Not medical advi
   (dieselbe AU in Drive und Paperless oder als Ausfertigung für Arbeitgeber und Versicherte), ein **Zeitraum im
   Dateinamen** („AU 2025-03-10 bis 2025-03-14“) gilt vor dem Text, und **Schreiben der Kasse** (z. B. zum
   Krankengeld) zählen nicht als Krankmeldung.
+- **Zuzahlungen und Belastungsgrenze (neu in 1.10.0):** Reiter „Zuzahlungen“ – je Kalenderjahr für den ganzen
+  Haushalt die Belastungsgrenze nach § 62 SGB V (Bruttoeinnahmen minus Freibeträge für Ehe- oder Lebenspartner,
+  weitere Angehörige und Kinder, davon 2 % bzw. 1 % bei schwerwiegend chronisch Kranken) mit Rechenweg, Werten
+  2021–2027 und Quelle; Zuzahlungen aus den Kassendaten (Patientenquittung) und aus eigenen Belegen (doppelte zählen
+  einmal, Zuzahlung auf Wunsch aus Preis bzw. Tagen ausgerechnet, ab 2027 mit den höheren Beträgen), Aufteilung nach
+  Monat, Art und Person, Hochrechnung, Stand des Antrags, Frist (vier Jahre), Schätzung und Vorauszahlung fürs
+  kommende Jahr. Hinweise in der Übersicht, wenn die Grenze erreicht ist oder eine Frist abläuft.
 - **Kommunikation mit der Kasse:** Mails von und an die Kasse, Nachrichten im Online-Postfach, Schreiben aus
   Paperless und eigene Einträge (z. B. Telefonate) mit Datum, Richtung, Weg und **Grund** – mit Filtern.
 - **Mehrere Personen:** automatisch über die Versichertennummer getrennt; weitere Personen lassen sich anlegen,
@@ -64,7 +71,8 @@ Synology Drive (WebDAV), mailbox (IMAP). German user interface. Not medical advi
   Krankheitstage je Jahr (auch je Person) und nach Monat, Krankenhaustage, Kosten und Zuzahlungen je Jahr,
   Kommunikation je Jahr und nach Grund, Bonusheft-Kette, Dosisverläufe.
 - **Hinweise:** Datenstand und wann die nächste Auskunft zu erwarten ist, fehlende Zahnarzt-Kontrolle,
-  Dosisänderungen, bald fällige Rezepte, lange Krankheitsfälle, hohe Zuzahlungen – mit Quelle.
+  Dosisänderungen, bald fällige Rezepte, lange Krankheitsfälle, Belastungsgrenze erreicht, ablaufende Fristen für
+  zu viel gezahlte Zuzahlungen, Vorauszahlung fürs nächste Jahr – mit Quelle.
 
 ## Installation
 
@@ -120,6 +128,8 @@ schicken. Sie wird einmal im Jahr aktualisiert und reicht bis zu 10 Jahre zurüc
 | `krankmeldung_speichern`, `krankmeldung_loeschen` | Krankmeldungen von Hand |
 | `kommunikation_speichern`, `kommunikation_loeschen` | eigene Einträge zur Kommunikation |
 | `dokument_zuordnen`, `dokument_entfernen`, `an_paperless_senden` | Dokumente verwalten |
+| `zuzahlung_jahr_speichern` | Einnahmen, Haushalt, „chronisch krank“, Quelle der Zuzahlungen und Stand des Antrags eines Jahres |
+| `zuzahlung_beleg_speichern`, `zuzahlung_beleg_loeschen` | eigene Belege über Zuzahlungen (ohne Betrag: aus Preis bzw. Tagen ausgerechnet) |
 
 ## So wird gerechnet
 
@@ -154,6 +164,19 @@ schicken. Sie wird einmal im Jahr aktualisiert und reicht bis zu 10 Jahre zurüc
   Eintrag unter Kommunikation. Listen von AU-Zeiten der Kasse zählen weiter.
 - **Bonusheft:** eine Kontrolluntersuchung (BEMA 01) je Kalenderjahr; Zuschuss bis Ende 2026 60/70/75 %, ab 2027
   50/60/65 %.
+- **Belastungsgrenze:** Bruttoeinnahmen aller im Haushalt im Kalenderjahr minus Familienabschläge – erster Angehöriger
+  15 %, jeder weitere 10 % der jährlichen Bezugsgröße, jedes Kind der steuerliche Freibetrag (Kinderfreibetrag plus
+  Betreuungsfreibetrag); davon 2 %, bei schwerwiegend chronisch Kranken 1 % für den ganzen Haushalt. 2026: 7.119 € je
+  Partner, 9.756 € je Kind; 2027: 7.434 € bzw. 10.056 € (Kinder-Wert vorbehaltlich Bundesrat). Ein Jahr ohne eigene
+  Angaben übernimmt den Haushalt vom nächsten eingetragenen Jahr und die Einnahmen vom Vorjahr (als Schätzung).
+- **Zuzahlungen:** angerechnet die gesetzlichen Zuzahlungen bzw. Eigenanteile der Kassendaten für Arzneimittel,
+  Hilfs- und Heilmittel, Krankenhaus und Sonstiges (Fahrkosten, Pflege, Reha); Eigenanteile beim Zahnersatz und
+  Beträge zu ambulanter Behandlung nicht. Ein eigener Beleg mit gleichem Betrag, höchstens 7 Tage neben einer
+  Kassenzeile (gleiche Person oder ohne), zählt einmal. Ausrechnen: 10 % des Preises, mindestens 5 €, höchstens 10 €
+  (ab 2027 7,50 € bis 15 €), nie mehr als der Preis; Heilmittel und häusliche Krankenpflege 10 % plus 10 € (ab 2027
+  15 €) je Verordnung; Krankenhaus und Reha 10 € (ab 2027 15 €) je Tag, Krankenhaus höchstens 28 Tage im Jahr.
+- **Frist:** vier Jahre nach Ende des Kalenderjahres (§ 45 SGB I). **Hochrechnung:** Zuzahlungen bis heute auf das
+  ganze Jahr. **Schätzung** fürs kommende Jahr (ab September): Hochrechnung des laufenden Jahres, für 2027 mal 1,5.
 
 ## Quellen
 
@@ -164,6 +187,15 @@ schicken. Sie wird einmal im Jahr aktualisiert und reicht bis zu 10 Jahre zurüc
 - GKV-Spitzenverband: [Hilfsmittelverzeichnis](https://www.gkv-spitzenverband.de/krankenversicherung/hilfsmittel/hilfsmittelverzeichnis/fortschreibungen_der_produktgruppen/fortschreibungen_der_produktgruppen.jsp)
 - Verbraucherzentrale: [Zuschuss zum Zahnersatz](https://www.verbraucherzentrale.de/wissen/gesundheit-pflege/krankenversicherung/mehr-zuschuss-beim-zahnersatz-50645)
 - Bundesregierung: [Finanzreform der GKV (ab 2027)](https://www.bundesregierung.de/breg-de/aktuelles/gesundheitsreform-kabinett-2425916)
+- Zuzahlungen: [Finanztip – Freibeträge 2021–2026](https://www.finanztip.de/gkv/zuzahlungsbefreiung/),
+  [Werte 2027](https://www.buerger-geld.org/finanzen/zuzahlungen/),
+  [Bundestag – Kinderfreibetrag 2027](https://www.bundestag.de/dokumente/textarchiv/2026/kw46-de-jahressteuergesetz-1232588),
+  [TK – Zuzahlungen ab 2027](https://www.tk.de/techniker/versicherung/tk-leistungen/gesundheitsreform-2026-2027-zusammenfassung-2221204),
+  [TK – anrechenbare Zuzahlungen](https://www.tk.de/techniker/versicherung/tk-leistungen/weitere-leistungen/zuzahlung-und-erstattung/anrechenbare-zuzahlungen-zuzahlungsbefreiung-2002452),
+  [BMG – Belastungsgrenze](https://www.bundesgesundheitsministerium.de/service/begriffe-von-a-z/b/belastungsgrenze.html),
+  [Verbraucherzentrale – Befreiung](https://www.verbraucherzentrale.de/wissen/gesundheit-pflege/krankenversicherung/zuzahlungen-die-regeln-fuer-eine-befreiung-11108),
+  [DAK – Vorauszahlung](https://www.dak.de/dak/ihr-anliegen/zuzahlungsbefreiung/zuzahlungsbefreiung-im-voraus_20510),
+  [§ 45 SGB I](https://www.gesetze-im-internet.de/sgb_1/__45.html) (Verjährung)
 - [§ 62 SGB V](https://www.gesetze-im-internet.de/sgb_5/__62.html) (Belastungsgrenze),
   [§ 3 Entgeltfortzahlungsgesetz](https://www.gesetze-im-internet.de/entgfg/__3.html)
 

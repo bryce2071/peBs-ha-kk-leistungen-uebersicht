@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_kk_leistungen"
 NAME = "peBs Krankenkassenleistungen"
-VERSION = "1.9.0"
+VERSION = "1.10.0"
 REPO = "https://github.com/bryce2071/peBs-ha-kk-leistungen-uebersicht"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -82,6 +82,9 @@ DIENST_DOKUMENT_PERSON = "dokument_zuordnen"
 DIENST_KRANKMELDUNG = "krankmeldung_speichern"
 DIENST_KRANKMELDUNG_LOESCHEN = "krankmeldung_loeschen"
 DIENST_AN_PAPERLESS = "an_paperless_senden"
+DIENST_ZZ_JAHR = "zuzahlung_jahr_speichern"
+DIENST_ZZ_BELEG = "zuzahlung_beleg_speichern"
+DIENST_ZZ_BELEG_LOESCHEN = "zuzahlung_beleg_loeschen"
 
 # Paperless, WebDAV, IMAP
 PAPERLESS_DOMAIN = "paperless_ngx"

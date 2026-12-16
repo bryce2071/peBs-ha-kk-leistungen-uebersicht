@@ -31,6 +31,7 @@ from . import (
     nachschlagen,
     quellen,
     wissen,
+    zuzahlung,
 )
 from .const import (
     DRIVE_THEMEN,
@@ -75,6 +76,7 @@ LEER: dict[str, Any] = {
     "mail_uids": {"kommunikation": [], "dokumente": []},
     "drive_gefunden": {},
     "ki": {},
+    "zuzahlung": {"jahre": {}, "belege": {}},  # Zuzahlungsbefreiung: Eingaben je Jahr und eigene Belege
 }
 _UNWICHTIG = ("irrelevant", "fehler")
 
@@ -134,6 +136,9 @@ class KKLeistungen:
             daten["eingaben"].setdefault(k, v)
         for k, v in _leer()["mail_uids"].items():
             daten["mail_uids"].setdefault(k, v)
+        for k, v in _leer()["zuzahlung"].items():
+            if not isinstance(daten["zuzahlung"].get(k), dict):
+                daten["zuzahlung"][k] = v
         self.daten = daten
 
     async def async_speichern(self) -> None:
@@ -573,7 +578,12 @@ class KKLeistungen:
         aktive = {k: v for k, v in personen.items() if not v.get("ziel")}
         ausw = await self.hass.async_add_executor_job(auswertung.auswerten, zeilen, km, komm, aktive, datenstaende,
                                                       summen, eingaben, self.heute(), self.land)
-        self.ergebnis = self._karten_daten(ausw, personen, komm, dokumente_liste)
+        zz = await self.hass.async_add_executor_job(zuzahlung.auswerten, ausw["zeilen"],
+                                                    copy.deepcopy(self.daten["zuzahlung"]), self.heute())
+        alle = ausw["personen"].get(auswertung.ALLE)
+        if alle is not None and zz["hinweise"]:  # Hinweise zur Belastungsgrenze gelten für den ganzen Haushalt
+            alle["hinweise"] = [h for h in alle.get("hinweise") or [] if h.get("quelle") != "zuzahlung"] + zz["hinweise"]
+        self.ergebnis = {**self._karten_daten(ausw, personen, komm, dokumente_liste), "zuzahlung": zz}
 
     def _karten_daten(self, ausw: dict[str, Any], personen: dict[str, dict[str, Any]], komm: list[dict[str, Any]],
                       dokumente: list[dict[str, Any]]) -> dict[str, Any]:
@@ -805,6 +815,53 @@ class KKLeistungen:
         await self.async_aktualisieren("Eintrag gespeichert", holen=False)
         return {"eintrag": key}
 
+    async def async_zuzahlung_jahr(self, felder: dict[str, Any]) -> dict[str, Any]:
+        """Eingaben eines Jahres für die Belastungsgrenze speichern (nur übergebene Felder) oder zurücksetzen."""
+        jahr = str(int(felder.pop("jahr")))
+        jahre = self.daten["zuzahlung"]["jahre"]
+        if felder.pop("loeschen", False):
+            jahre.pop(jahr, None)
+            await self.async_aktualisieren("Zuzahlungen: Jahr zurückgesetzt", holen=False)
+            return {"jahr": jahr, "geloescht": True}
+        e = jahre.setdefault(jahr, {})
+        for k, v in felder.items():
+            if k == "einnahmen":
+                v = [{"name": str((x or {}).get("name") or "").strip()[:80],
+                      "betrag": round(float((x or {}).get("betrag") or 0), 2)}
+                     for x in v or [] if isinstance(x, dict) and float(x.get("betrag") or 0) > 0]
+            if v is None or v == "":
+                e.pop(k, None)
+            else:
+                e[k] = v
+        await self.async_aktualisieren("Zuzahlungen: Jahr gespeichert", holen=False)
+        j = next((x for x in (self.ergebnis.get("zuzahlung") or {}).get("jahre") or [] if str(x["jahr"]) == jahr), {})
+        return {"jahr": jahr, "grenze": j.get("grenze"), "summe": j.get("summe"), "status": j.get("status")}
+
+    async def async_zuzahlung_beleg(self, felder: dict[str, Any], loeschen: str | None = None) -> dict[str, Any]:
+        """Eigenen Beleg speichern; ohne Betrag wird er aus Preis bzw. Tagen ausgerechnet."""
+        belege = self.daten["zuzahlung"]["belege"]
+        if loeschen:
+            belege.pop(loeschen, None)
+            await self.async_aktualisieren("Zuzahlungen: Beleg gelöscht", holen=False)
+            return {"geloescht": loeschen}
+        key = felder.pop("id", None) or ("z_" + uuid.uuid4().hex[:8])
+        b = {k: v for k, v in felder.items() if v not in (None, "")}
+        b["datum"] = str(b.get("datum") or "")[:10]
+        b["person"] = self._aufloesen(b.get("person") or "")
+        b["berechnet"] = False
+        if not b.get("betrag"):
+            jahr = int(b["datum"][:4])
+            schon = sum(int(x.get("tage") or 0) for k, x in belege.items() if k != key
+                        and x.get("art") == "krankenhaus" and str(x.get("datum") or "")[:4] == b["datum"][:4]
+                        and (x.get("person") or "") == b["person"])
+            betrag = zuzahlung.zuzahlung_berechnen(b.get("art") or "", jahr, b.get("preis"), b.get("tage"), schon)
+            if not betrag:
+                raise ValueError("Bitte den Betrag laut Quittung angeben – oder Preis bzw. Tage zum Ausrechnen.")
+            b["betrag"], b["berechnet"] = betrag, True
+        belege[key] = b
+        await self.async_aktualisieren("Zuzahlungen: Beleg gespeichert", holen=False)
+        return {"beleg": key, "betrag": b["betrag"], "berechnet": b["berechnet"]}
+
     async def async_neu_einlesen(self) -> dict[str, Any]:
         for d in self.daten["dokumente"].values():
             d["leser"] = 0
@@ -831,9 +888,19 @@ class KKLeistungen:
                 "personen": len(self._personen()), "krankmeldungen_eigen": len(self.daten["krankmeldungen"]),
                 "krankmeldungen": self._km_zaehlwerte(),
                 "kommunikation": len(self.daten["kommunikation"]),
+                "zuzahlung": self._zz_zaehlwerte(),
                 "recherche": {"art": self._recherche_art() or "aus", "nachgeschlagen": len(self.daten["ki"]),
                               "gefunden": sum(1 for v in self.daten["ki"].values() if v.get("gefunden", True)),
                               "wirkstoff_bekannt": sum(1 for v in self.daten["ki"].values() if v.get("bekannt"))}}
+
+    def _zz_zaehlwerte(self) -> dict[str, Any]:
+        """Zuzahlungen nur als Zahlen: eingestellte Jahre, Belege, Einträge je Jahr – ohne Beträge oder Namen."""
+        jahre = (self.ergebnis.get("zuzahlung") or {}).get("jahre") or []
+        return {"jahre_eingestellt": len(self.daten["zuzahlung"]["jahre"]), "belege": len(self.daten["zuzahlung"]["belege"]),
+                "je_jahr": {str(j["jahr"]): {"eintraege": len(j["eintraege"]), "zaehlen": j["anzahl"],
+                                             "status": j["status"], "doppelt": j["nicht_angerechnet"]["doppelt"]["anzahl"]}
+                            for j in jahre},
+                "hinweise": len((self.ergebnis.get("zuzahlung") or {}).get("hinweise") or [])}
 
     def _km_zaehlwerte(self) -> dict[str, Any]:
         """Krankmeldungen nur als Zahlen: Bescheinigungen, Doppelte, Tage je Jahr – ohne Namen, Daten oder Diagnosen."""

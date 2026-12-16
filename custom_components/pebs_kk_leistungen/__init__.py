@@ -44,6 +44,9 @@ from .const import (
     DIENST_NEU_EINLESEN,
     DIENST_PERSON,
     DIENST_PROBELAUF,
+    DIENST_ZZ_BELEG,
+    DIENST_ZZ_BELEG_LOESCHEN,
+    DIENST_ZZ_JAHR,
     DOMAIN,
     HOCHLADEN_URL,
     KARTE_URL,
@@ -56,6 +59,7 @@ from .const import (
 )
 from .kommunikation import GRUND_NAMEN, KANAELE, RICHTUNGEN
 from .koordinator import KKLeistungen
+from .zuzahlung import ANTRAG, ARTEN, QUELLEN
 
 PLATFORMS = [Platform.SENSOR, Platform.BUTTON, Platform.CALENDAR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -102,6 +106,25 @@ SCHEMA_DOKUMENT_AUS = vol.Schema({vol.Required("dokument"): cv.string,
 SCHEMA_DOKUMENT_PERSON = vol.Schema({vol.Required("dokument"): cv.string, vol.Optional("person"): _TEXT})
 SCHEMA_DOKUMENT = vol.Schema({vol.Required("dokument"): cv.string})
 SCHEMA_PROBE = vol.Schema({vol.Required("text"): cv.string, vol.Optional("titel", default=""): cv.string})
+_EURO = vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0, max=1_000_000)))
+_ANZAHL = vol.All(vol.Coerce(int), vol.Range(min=0, max=20))
+SCHEMA_ZZ_JAHR = vol.Schema({
+    vol.Required("jahr"): vol.All(vol.Coerce(int), vol.Range(min=2000, max=2100)),
+    vol.Optional("einnahmen"): vol.All(cv.ensure_list, [vol.Schema({
+        vol.Optional("name", default=""): vol.Any(None, cv.string),
+        vol.Required("betrag"): vol.All(vol.Coerce(float), vol.Range(min=0, max=100_000_000))})]),
+    vol.Optional("partner"): cv.boolean, vol.Optional("kinder"): _ANZAHL, vol.Optional("weitere"): _ANZAHL,
+    vol.Optional("chronisch"): cv.boolean, vol.Optional("quelle"): vol.In(list(QUELLEN)),
+    vol.Optional("antrag"): vol.In(list(ANTRAG)), vol.Optional("antrag_datum"): vol.Any(None, "", _datum),
+    vol.Optional("erstattet"): _EURO, vol.Optional("notiz"): _TEXT,
+    vol.Optional("loeschen", default=False): cv.boolean,
+})
+SCHEMA_ZZ_BELEG = vol.Schema({
+    vol.Optional("id"): cv.string, vol.Required("datum"): _datum, vol.Optional("person"): _TEXT,
+    vol.Required("art"): vol.In(list(ARTEN)), vol.Optional("betrag"): _EURO, vol.Optional("preis"): _EURO,
+    vol.Optional("tage"): vol.Any(None, vol.All(vol.Coerce(int), vol.Range(min=0, max=366))),
+    vol.Optional("ort"): _TEXT, vol.Optional("notiz"): _TEXT,
+})
 
 
 def _geladen(hass: HomeAssistant) -> KKLeistungen | None:
@@ -186,6 +209,18 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async def _an_paperless(call: ServiceCall) -> ServiceResponse:
         return await (await _erlaubt(hass, call)).async_an_paperless(call.data["dokument"])
 
+    async def _zz_jahr(call: ServiceCall) -> ServiceResponse:
+        return await (await _erlaubt(hass, call)).async_zuzahlung_jahr(dict(call.data))
+
+    async def _zz_beleg(call: ServiceCall) -> ServiceResponse:
+        try:
+            return await (await _erlaubt(hass, call)).async_zuzahlung_beleg(dict(call.data))
+        except ValueError as err:
+            raise ServiceValidationError(str(err)) from err
+
+    async def _zz_beleg_loeschen(call: ServiceCall) -> ServiceResponse:
+        return await (await _erlaubt(hass, call)).async_zuzahlung_beleg({}, loeschen=call.data["id"])
+
     def anmelden(name: str, funktion: Any, schema: vol.Schema | None, antwort: SupportsResponse) -> None:
         hass.services.async_register(DOMAIN, name, funktion, schema=schema, supports_response=antwort)
 
@@ -206,6 +241,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     anmelden(DIENST_DOKUMENT_ENTFERNEN, _dokument_aus, SCHEMA_DOKUMENT_AUS, optional)
     anmelden(DIENST_DOKUMENT_PERSON, _dokument_person, SCHEMA_DOKUMENT_PERSON, optional)
     anmelden(DIENST_AN_PAPERLESS, _an_paperless, SCHEMA_DOKUMENT, optional)
+    anmelden(DIENST_ZZ_JAHR, _zz_jahr, SCHEMA_ZZ_JAHR, optional)
+    anmelden(DIENST_ZZ_BELEG, _zz_beleg, SCHEMA_ZZ_BELEG, optional)
+    anmelden(DIENST_ZZ_BELEG_LOESCHEN, _zz_beleg_loeschen, SCHEMA_ID, optional)
 
     websocket_api.async_register_command(hass, ws_daten)
     websocket_api.async_register_command(hass, ws_abonnieren)

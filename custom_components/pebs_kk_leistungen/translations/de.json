@@ -169,6 +169,36 @@
         "umfrage": "Umfrage",
         "sonstiges": "Sonstiges"
       }
+    },
+    "zz_quelle": {
+      "options": {
+        "beides": "Kassendaten und eigene Belege",
+        "kasse": "nur Kassendaten",
+        "belege": "nur eigene Belege"
+      }
+    },
+    "zz_antrag": {
+      "options": {
+        "offen": "noch nicht beantragt",
+        "vorauszahlung": "Vorauszahlung geleistet",
+        "beantragt": "beantragt",
+        "befreit": "befreit",
+        "erstattet": "erstattet",
+        "abgelehnt": "abgelehnt"
+      }
+    },
+    "zz_art": {
+      "options": {
+        "arznei": "Arznei- und Verbandmittel",
+        "hilfsmittel": "Hilfsmittel",
+        "heilmittel": "Heilmittel",
+        "krankenhaus": "Krankenhaus",
+        "reha": "Reha und Vorsorge",
+        "fahrkosten": "Fahrkosten",
+        "pflege": "Häusliche Krankenpflege",
+        "haushaltshilfe": "Haushaltshilfe",
+        "sonstige": "Sonstige"
+      }
     }
   },
   "services": {
@@ -449,6 +479,112 @@
         "dokument": {
           "name": "Dokument",
           "description": "Schlüssel der hochgeladenen Datei."
+        }
+      }
+    },
+    "zuzahlung_jahr_speichern": {
+      "name": "Zuzahlungen: Jahr speichern",
+      "description": "Einnahmen und Haushalt eines Jahres für die Belastungsgrenze speichern oder zurücksetzen.",
+      "fields": {
+        "jahr": {
+          "name": "Jahr",
+          "description": "Kalenderjahr."
+        },
+        "einnahmen": {
+          "name": "Einnahmen",
+          "description": "Liste der Bruttoeinnahmen aller im Haushalt mit Name und Betrag (ersetzt die bisherige Liste)."
+        },
+        "partner": {
+          "name": "Ehe- oder Lebenspartner",
+          "description": "Ehe- oder Lebenspartner lebt im Haushalt."
+        },
+        "kinder": {
+          "name": "Kinder",
+          "description": "Kinder bis zum Jahr, in dem sie 18 werden, danach nur familienversicherte."
+        },
+        "weitere": {
+          "name": "Weitere Angehörige",
+          "description": "Weitere Angehörige im Haushalt, die die Kasse berücksichtigt."
+        },
+        "chronisch": {
+          "name": "Chronisch krank",
+          "description": "Jemand im Haushalt ist schwerwiegend chronisch krank – Grenze 1 %."
+        },
+        "quelle": {
+          "name": "Zuzahlungen aus",
+          "description": "Welche Zuzahlungen zählen."
+        },
+        "antrag": {
+          "name": "Antrag",
+          "description": "Stand des Antrags bei der Krankenkasse."
+        },
+        "antrag_datum": {
+          "name": "Datum",
+          "description": "Datum zum Stand des Antrags."
+        },
+        "erstattet": {
+          "name": "Erstattet",
+          "description": "Von der Kasse erstatteter Betrag."
+        },
+        "notiz": {
+          "name": "Notiz",
+          "description": "Eigene Notiz."
+        },
+        "loeschen": {
+          "name": "Zurücksetzen",
+          "description": "Alle Angaben zu diesem Jahr löschen."
+        }
+      }
+    },
+    "zuzahlung_beleg_speichern": {
+      "name": "Zuzahlungen: Beleg speichern",
+      "description": "Eigenen Beleg über eine gesetzliche Zuzahlung eintragen oder ändern. Ohne Betrag wird er aus Preis bzw. Tagen ausgerechnet.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "Nur zum Ändern eines eigenen Belegs."
+        },
+        "datum": {
+          "name": "Datum",
+          "description": "Tag der Zuzahlung."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Schlüssel der Person."
+        },
+        "art": {
+          "name": "Art",
+          "description": "Wofür die Zuzahlung war."
+        },
+        "betrag": {
+          "name": "Betrag",
+          "description": "Gezahlte Zuzahlung laut Quittung."
+        },
+        "preis": {
+          "name": "Preis",
+          "description": "Preis des Mittels oder der Verordnung – zum Ausrechnen, wenn der Betrag fehlt."
+        },
+        "tage": {
+          "name": "Tage",
+          "description": "Tage im Krankenhaus oder in der Reha – zum Ausrechnen."
+        },
+        "ort": {
+          "name": "Abgabestelle",
+          "description": "Apotheke, Praxis oder Klinik."
+        },
+        "notiz": {
+          "name": "Notiz",
+          "description": "Eigene Notiz."
+        }
+      }
+    },
+    "zuzahlung_beleg_loeschen": {
+      "name": "Zuzahlungen: Beleg löschen",
+      "description": "Eigenen Beleg löschen.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "ID des Belegs."
         }
       }
     }

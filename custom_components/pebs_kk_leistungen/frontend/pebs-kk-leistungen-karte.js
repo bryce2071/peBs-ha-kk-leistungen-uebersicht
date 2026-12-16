@@ -5,7 +5,7 @@
  * Tooltip und Tabellenansicht zu jedem Diagramm.
  * Optionen: tab (Start-Reiter), person (Schlüssel oder person.xyz), titel.
  */
-const VERSION = "1.9.0";
+const VERSION = "1.10.0";
 const DOMAIN = "pebs_kk_leistungen";
 const HERKUNFT = "peBs Krankenkassenleistungen";
 const STATUS_SENSOR = "sensor.pebs_kk_status";
@@ -24,7 +24,7 @@ const TABS = [
   ["diagramme", "Diagramme", "mdi:chart-bar"], ["erkrankungen", "Erkrankungen", "mdi:clipboard-pulse-outline"],
   ["medikamente", "Medikamente", "mdi:pill"], ["aerzte", "Ärzte & Einrichtungen", "mdi:stethoscope"],
   ["zahn", "Zahnarzt", "mdi:tooth-outline"], ["krankmeldungen", "Krankmeldungen", "mdi:bed-outline"],
-  ["kommunikation", "Kommunikation", "mdi:email-multiple-outline"], ["dokumente", "Dokumente", "mdi:folder-upload-outline"],
+  ["zuzahlung", "Zuzahlungen", "mdi:cash-refund"], ["kommunikation", "Kommunikation", "mdi:email-multiple-outline"], ["dokumente", "Dokumente", "mdi:folder-upload-outline"],
   ["personen", "Personen", "mdi:account-multiple-outline"],
 ];
 const ERKRANKUNG_STATUS = {
@@ -44,6 +44,15 @@ const SEITE_LISTE = 60;
 const fmtZahl = (x, n = 1) => (x === null || x === undefined || Number.isNaN(Number(x)) ? "–" : new Intl.NumberFormat("de-DE", { maximumFractionDigits: n }).format(x));
 const fmtEur = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
 const eur = (x) => (x === null || x === undefined || Number.isNaN(Number(x)) ? "–" : fmtEur.format(x));
+const fmtEingabe = (x) => (x === null || x === undefined || x === "" || Number.isNaN(Number(x)) ? "" : Number(x).toFixed(2).replace(".", ","));
+// Betrag aus einem Eingabefeld: „1.234,56“, „1234.56“ oder „12,5 €“ → Zahl; leer → 0, unlesbar → NaN
+const zahlLesen = (s) => {
+  let t = String(s ?? "").trim().replace(/[€\s]/g, "");
+  if (!t) return 0;
+  if (t.includes(",")) t = t.replace(/\./g, "").replace(",", ".");
+  const x = Number(t);
+  return Number.isFinite(x) ? x : NaN;
+};
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const datum = (iso) => {
   if (!iso) return "–";
@@ -1867,6 +1876,9 @@ class PebsKKLeistungenKarte extends HTMLElement {
     this._afilter = { typ: "" };
     this._mfilter = { zeige: "aktuell" };
     this._efilter = { zeige: "aktiv" };
+    this._zjahr = null; // Reiter Zuzahlungen: gewähltes Jahr
+    this._zzOffen = new Map(); // Reiter Zuzahlungen: aufgeklappte Bereiche
+    this._zzBearbeiten = null; // Reiter Zuzahlungen: Beleg in Bearbeitung
     this._suche = "";
     this._d = null;
     this._fehler = null;
@@ -2032,7 +2044,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
     let inhalt;
     if (this._fehler) inhalt = `<div class="leer"><ha-icon icon="mdi:shield-lock-outline"></ha-icon><br>${esc(this._fehler)}</div>`;
     else if (!d) inhalt = `<div class="leer">Lade Daten …</div>`;
-    else if (!(d.zeilen || []).length && !(d.dokumente || []).length && !["dokumente", "personen", "krankmeldungen", "kommunikation"].includes(this._tab)) inhalt = this._willkommen();
+    else if (!(d.zeilen || []).length && !(d.dokumente || []).length && !["dokumente", "personen", "krankmeldungen", "kommunikation", "zuzahlung"].includes(this._tab)) inhalt = this._willkommen();
     else inhalt = this[`_tab_${this._tab}`]?.() ?? "";
     const tabs = TABS.map(([k, t, i]) => `<button class="tab ${k === this._tab ? "an" : ""}" data-tab="${k}"><ha-icon icon="${i}"></ha-icon><span>${t}</span></button>`).join("");
     const personen = this._aktivePersonen;
@@ -2106,7 +2118,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
     const texte = {
       uebersicht: [
         "Kacheln für Leistungen, Arztbesuche, Rezepte, aktuelle Medikamente und Erkrankungen, Zuschuss zum Zahnersatz und den Datenstand.",
-        "<b>Hinweise</b> mit Quelle: wann die nächste Auskunft zu erwarten ist, fehlende Zahnarzt-Kontrolle, Dosisänderungen, bald fällige Rezepte, lange Krankheitsfälle, hohe Zuzahlungen.",
+        "<b>Hinweise</b> mit Quelle: wann die nächste Auskunft zu erwarten ist, fehlende Zahnarzt-Kontrolle, Dosisänderungen, bald fällige Rezepte, lange Krankheitsfälle und zu den Zuzahlungen: Belastungsgrenze erreicht, Fristen für zu viel gezahlte Zuzahlungen, Vorauszahlung fürs nächste Jahr – mit Knopf zum Reiter „Zuzahlungen“.",
         "Die Suche oben findet Medikament, Diagnose, ICD-Code, Arzt, Datum oder Betreff über alle Reiter.",
         "Unter jedem Hinweis: <b>Kopieren</b>, <b>Teilen</b>, <b>Als Aufgabe</b> und <b>Claude fragen</b>.",
       ],
@@ -2150,6 +2162,17 @@ class PebsKKLeistungenKarte extends HTMLElement {
         "<b>Schreiben sind keine Krankmeldung:</b> Briefe über eine Krankmeldung, z. B. der Kasse zum Krankengeld (Anrede oder Titel wie „Informationen“, aber keine Felder des AU-Vordrucks), zählen nicht – sie stehen unter Kommunikation. Listen von AU-Zeiten der Kasse zählen weiter.",
         "Krankmeldungen ohne Person zählen nur bei „Alle“ – unter <b>Dokumente</b> einer Person zuordnen.",
         "Unter jeder Krankmeldung: <b>Kopieren</b>, <b>Teilen</b>, <b>Als Aufgabe</b> und <b>Claude fragen</b>.",
+      ],
+      zuzahlung: [
+        "<b>Neu in 1.10.0:</b> Der Reiter rechnet je Kalenderjahr die <b>Belastungsgrenze</b> für den ganzen Haushalt aus und vergleicht sie mit den Zuzahlungen. Er zeigt immer alle Personen – die Grenze gilt für den Haushalt.",
+        "<b>So wird gerechnet:</b> Bruttoeinnahmen aller im Haushalt minus Freibeträge (Ehe- oder Lebenspartner 15 % der Bezugsgröße, jeder weitere Angehörige 10 %, jedes Kind der steuerliche Kinderfreibetrag), davon 2 % – 1 %, wenn jemand im Haushalt schwerwiegend chronisch krank ist. Die Tabelle „So wird gerechnet“ zeigt jeden Schritt mit Quelle; die Werte je Jahr (2021–2027) sind hinterlegt.",
+        "<b>Eintragen:</b> Unter „Haushalt und Einnahmen“ je Jahr die Bruttoeinnahmen (mehrere Zeilen, die Integration zählt zusammen), Partner, Kinder, weitere Angehörige und „chronisch krank“. Ein Jahr ohne eigene Angaben übernimmt den Haushalt vom nächsten eingetragenen Jahr und die Einnahmen vom Vorjahr – als Schätzung gekennzeichnet; Speichern macht daraus eigene Angaben.",
+        "<b>Zuzahlungen</b> kommen aus den Kassendaten (Patientenquittung: Zuzahlung bzw. Eigenanteil je Leistung) und aus eigenen Belegen („Beleg eintragen“). Steht ein Beleg mit gleichem Betrag höchstens 7 Tage daneben auch in den Kassendaten (gleiche Person oder ohne), zählt er einmal. Je Jahr wählbar: beides, nur Kassendaten (z. B. vollständige Patientenquittung) oder nur eigene Belege (z. B. Jahresaufstellung der Apotheke).",
+        "<b>Beleg ausrechnen:</b> Betrag laut Quittung eintragen – oder leer lassen und Preis bzw. Tage angeben; dann rechnet die Integration die gesetzliche Zuzahlung nach den Regeln des Jahres aus (ab 2027 höhere Mindest- und Höchstbeträge). Solche Belege tragen „ausgerechnet“.",
+        "<b>Was nicht zählt</b> (Eigenanteil beim Zahnersatz, Beträge zu ambulanter Behandlung), steht grau mit dem Grund unter „Alle Einträge“.",
+        "<b>Antrag und Fristen:</b> Den Stand je Jahr festhalten (beantragt, befreit, erstattet, Vorauszahlung) – dann verschwinden die Hinweise in der Übersicht. Zu viel gezahlte Zuzahlungen erstattet die Kasse bis vier Jahre nach Jahresende; die Kachel „Frist“ zeigt das Datum.",
+        "<b>Vorauszahlung:</b> Ab September steht das kommende Jahr mit einer Schätzung aus dem laufenden da (für 2027 mit bis zu +50 %). Liegt sie über der geschätzten Grenze, kommt ein Hinweis.",
+        "Unter „So wird gerechnet“: <b>Kopieren</b>, <b>Teilen</b>, <b>Als Aufgabe</b> und <b>Claude fragen</b> – z. B. die Rechnung für den Antrag kopieren oder als Aufgabe „Antrag Zuzahlungsbefreiung stellen“ anlegen.",
       ],
       kommunikation: [
         "Mails von und an die Kasse, Nachrichten im Online-Postfach, Schreiben aus Paperless und eigene Einträge – je mit Datum, Richtung, Weg und Grund.",
@@ -2204,6 +2227,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
       if (b.tagName !== "BUTTON" && b.tagName !== "A") b.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); this._aktion(b, ev); } });
     });
     root.querySelectorAll("form[data-form]").forEach((f) => f.addEventListener("submit", (ev) => { ev.preventDefault(); this._formular(f, ev.submitter); }));
+    root.querySelectorAll("details[data-zz]").forEach((d) => d.addEventListener("toggle", () => this._zzOffen.set(d.dataset.zz, d.open)));
     root.querySelectorAll("[data-filter]").forEach((s) => {
       const [gruppe, feld] = s.dataset.filter.split(".");
       const setzen = () => { this[gruppe][feld] = s.type === "checkbox" ? s.checked : s.value; if (gruppe === "_filter" && feld !== "seiten") this._filter.seiten = 1; this._render(); };
@@ -2332,6 +2356,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
     if (a === "mehr") { this._filter.seiten += 1; this._render(); return; }
     if (a === "gehe") {
       this._tab = el.dataset.tab || this._tab;
+      if (el.dataset.jahr) this._zjahr = Number(el.dataset.jahr);
       if (id) this._offen.add(id);
       if (el.dataset.text !== undefined) { this._filter.text = el.dataset.text; this._filter.bereich = el.dataset.bereich || ""; this._filter.jahr = ""; this._filter.seiten = 1; }
       if (el.dataset.leeren) this._suche = "";
@@ -2361,6 +2386,21 @@ class PebsKKLeistungenKarte extends HTMLElement {
     if (a === "km-loeschen") { if (confirm("Eigene Krankmeldung löschen?")) await this._dienst("krankmeldung_loeschen", { id }); return; }
     if (a === "komm-loeschen") { if (confirm("Eigenen Eintrag löschen?")) await this._dienst("kommunikation_loeschen", { id }); return; }
     if (a === "person-loeschen") { if (confirm("Eigene Angaben dieser Person löschen?")) await this._dienst("person_speichern", { person: id, loeschen: true }); return; }
+    if (a === "zz-jahr") { this._zjahr = Number(el.dataset.jahr); this._zzBearbeiten = null; this._render(); return; }
+    if (a === "zz-jahr-loeschen") {
+      if (confirm(`Alle eigenen Angaben für ${el.dataset.jahr} löschen (Einnahmen, Haushalt, Antrag)? Die Belege bleiben.`)) await this._dienst("zuzahlung_jahr_speichern", { jahr: Number(el.dataset.jahr), loeschen: true });
+      return;
+    }
+    if (a === "zz-beleg-bearbeiten") {
+      this._zzBearbeiten = id; this._zzOffen.set("beleg", true); this._render();
+      this.shadowRoot.querySelector('details[data-zz="beleg"]')?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    if (a === "zz-beleg-abbrechen") { this._zzBearbeiten = null; this._render(); return; }
+    if (a === "zz-beleg-loeschen") {
+      if (confirm("Eigenen Beleg löschen?")) { if (this._zzBearbeiten === id) this._zzBearbeiten = null; await this._dienst("zuzahlung_beleg_loeschen", { id }); }
+      return;
+    }
     if (a === "csv") { this._csv(); return; }
     if (a === "drucken") { this._drucken(); return; }
   }
@@ -2398,6 +2438,47 @@ class PebsKKLeistungenKarte extends HTMLElement {
       const daten = { datum: w("datum"), richtung: w("richtung") || "ausgang", kanal: w("kanal") || "telefon" };
       for (const n of ["grund", "betreff", "notiz", "person"]) if (w(n)) daten[n] = w(n);
       return speichern("kommunikation_speichern", daten, "Eintrag gespeichert.", () => f.reset());
+    }
+    if (art === "zz-jahr") {
+      const jahr = Number(f.dataset.id);
+      const einnahmen = [];
+      for (const feld of f.querySelectorAll('input[name^="e_betrag_"]')) {
+        const nr = feld.name.slice("e_betrag_".length);
+        const roh = feld.value.trim();
+        const name = w(`e_name_${nr}`) || "";
+        if (!roh) { if (name) return fehlt(`Bei „${name}“ fehlt der Betrag.`); continue; }
+        const betrag = zahlLesen(roh);
+        if (!(betrag >= 0)) return fehlt(`„${roh}“ ist kein Betrag.`);
+        if (betrag > 0) einnahmen.push({ name: name || "Einnahmen", betrag: Math.round(betrag * 100) / 100 });
+      }
+      const erstattet = w("erstattet") ? zahlLesen(w("erstattet")) : null;
+      if (erstattet !== null && !(erstattet >= 0)) return fehlt("Der erstattete Betrag ist keine Zahl.");
+      const anzahl = (n) => Math.max(0, Math.min(20, Math.round(Number(w(n)) || 0)));
+      return speichern("zuzahlung_jahr_speichern", {
+        jahr, einnahmen, partner: !!w("partner"), kinder: anzahl("kinder"), weitere: anzahl("weitere"), chronisch: !!w("chronisch"),
+        quelle: w("quelle") || "beides", antrag: w("antrag") || "offen", antrag_datum: w("antrag_datum") || "", erstattet, notiz: w("notiz") || "",
+      }, `Angaben für ${jahr} gespeichert.`);
+    }
+    if (art === "zz-beleg") {
+      if (!w("datum")) return fehlt("Bitte das Datum angeben.");
+      const daten = { datum: w("datum"), art: w("art") || "arznei" };
+      for (const [feld, text] of [["betrag", "Die Zuzahlung"], ["preis", "Der Preis"]]) {
+        if (!w(feld)) continue;
+        const x = zahlLesen(w(feld));
+        if (!(x >= 0)) return fehlt(`${text} ist keine Zahl.`);
+        if (x > 0) daten[feld] = Math.round(x * 100) / 100;
+      }
+      const tg = Math.round(Number(w("tage")) || 0);
+      if (tg > 0) daten.tage = tg;
+      if (!daten.betrag && !daten.preis && !daten.tage) return fehlt("Bitte die Zuzahlung laut Quittung angeben – oder Preis bzw. Tage zum Ausrechnen.");
+      for (const n of ["person", "ort", "notiz"]) if (w(n)) daten[n] = w(n);
+      if (f.dataset.id) daten.id = f.dataset.id;
+      this._letzterFehler = "";
+      const r = await this._dienst("zuzahlung_beleg_speichern", daten);
+      if (!r) return this._letzterFehler || false;
+      this._meldung(r.berechnet ? `Beleg gespeichert – Zuzahlung ausgerechnet: ${eur(r.betrag)}.` : "Beleg gespeichert.");
+      if (f.dataset.id) this._zzBearbeiten = null; else f.reset();
+      return true;
     }
     if (art === "person") {
       const daten = {};
@@ -2726,7 +2807,8 @@ class PebsKKLeistungenKarte extends HTMLElement {
   _hinweis(h) {
     const art = { info: "info", pruefen: "pruefen", warnung: "warnung" }[h.art] || "info";
     const wg = PebsWeitergeben.knoepfe(this, { id: `hinweis:${h.id || h.titel}`, titel: h.titel, text: h.text || "", dom: ".hinweis-box", quelle: HERKUNFT, tags: ["Gesundheit"] });
-    return `<div class="hinweis-box ${art}"><ha-icon icon="${esc(h.icon || "mdi:information-outline")}"></ha-icon><div><b>${esc(h.titel)}</b><p>${esc(h.text)}</p>${h.quelle ? this._quelle(h.quelle) : ""}${wg}</div></div>`;
+    const zu = h.tab ? `<button class="link" data-aktion="gehe" data-tab="${esc(h.tab)}"${h.jahr ? ` data-jahr="${esc(h.jahr)}"` : ""}><ha-icon icon="mdi:arrow-right"></ha-icon> Reiter „${esc((TABS.find((x) => x[0] === h.tab) || [])[1] || h.tab)}“ öffnen</button>` : "";
+    return `<div class="hinweis-box ${art}"><ha-icon icon="${esc(h.icon || "mdi:information-outline")}"></ha-icon><div><b>${esc(h.titel)}</b><p>${esc(h.text)}</p>${zu}${h.quelle ? this._quelle(h.quelle) : ""}${wg}</div></div>`;
   }
 
   // Weitergeben (Kopieren, Teilen, Als Aufgabe, Claude fragen) für einen aufgeklappten Eintrag – Text aus der Anzeige
@@ -2985,7 +3067,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
       + this._tabelle(["Jahr", ...reihen.map((r) => r.name)], jahre.map((j, i) => [j, ...reihen.map((r) => eur(r.werte[i]))])), "Was die Kasse für die zugeordneten Leistungen bezahlt hat");
     const zj = Object.keys(k.zuzahlung || {}).sort();
     if (zj.length) html += this._karte("Zuzahlungen je Jahr", this._saeulen({ labels: zj, reihen: [{ name: "Zuzahlung/Eigenanteil", farbe: this._farben[0], werte: zj.map((j) => k.zuzahlung[j]) }], breite, fmt: (v) => eur(v), achsFmt: (v) => fmtZahl(v, 0) })
-      + this._tabelle(["Jahr", "Zuzahlungen"], zj.map((j) => [j, eur(k.zuzahlung[j])])), "Belastungsgrenze: 2 % der Bruttoeinnahmen, bei chronisch Kranken 1 %");
+      + this._tabelle(["Jahr", "Zuzahlungen"], zj.map((j) => [j, eur(k.zuzahlung[j])])), "Belastungsgrenze: 2 % der Bruttoeinnahmen nach Freibeträgen, bei chronisch Kranken 1 % – ausgerechnet im Reiter „Zuzahlungen“");
     return html;
   }
 
@@ -3313,6 +3395,254 @@ class PebsKKLeistungenKarte extends HTMLElement {
       <div class="hinweis-box info"><ha-icon icon="mdi:information-outline"></ha-icon><div><b>Lohnfortzahlung und Krankengeld</b><p>Der Arbeitgeber zahlt bei derselben Krankheit bis zu 6 Wochen (42 Kalendertage) weiter, danach zahlt die Krankenkasse Krankengeld (höchstens 78 Wochen innerhalb von 3 Jahren). Krankmeldungen wegen derselben Krankheit werden zusammengerechnet – außer, es lagen 6 Monate dazwischen oder seit Beginn der ersten sind 12 Monate vergangen.</p>${this._quelle("efzg")}</div></div>`;
   }
 
+  // ------------------------------------------------------------------ Tab: Zuzahlungen (Belastungsgrenze, ganzer Haushalt)
+
+  get _zz() { return this._d?.zuzahlung || null; }
+
+  // Offen/zu der aufklappbaren Bereiche merken (übersteht das Neuzeichnen); standard gilt, solange nichts geklickt wurde
+  _zzIstOffen(key, standard = false) { return this._zzOffen.has(key) ? this._zzOffen.get(key) : standard; }
+
+  _zzArt(e) { return e.art ? (this._zz?.arten?.[e.art] || e.art) : this._bName(e.bereich, true); }
+
+  _zzFarbe(j) {
+    if (j.verjaehrt) return this._grau;
+    if (j.status === "erreicht") return ["offen", "abgelehnt"].includes(j.antrag) ? STATUS.ernst : STATUS.gut;
+    return j.status === "offen" ? "var(--akzent)" : this._grau;
+  }
+
+  _zzStatusText(j) {
+    if (j.verjaehrt) return `verjährt seit ${datum(j.frist)}`;
+    if (j.status === "erreicht") return `Grenze erreicht – ${eur(j.zu_viel)} zu viel gezahlt`;
+    if (j.status === "offen") return `noch ${eur(j.rest)} bis zur Grenze`;
+    return "Einnahmen fehlen";
+  }
+
+  _zzAntragText(j) {
+    const am = j.antrag_datum ? ` am ${datum(j.antrag_datum)}` : "";
+    const e = j.einstellungen || {};
+    return {
+      beantragt: `Antrag gestellt${am}.`, befreit: `Befreit${j.antrag_datum ? ` seit ${datum(j.antrag_datum)}` : ""}.`,
+      erstattet: `Erstattet${e.erstattet ? `: ${eur(e.erstattet)}` : ""}${am}.`, vorauszahlung: `Vorauszahlung geleistet${am}.`,
+      abgelehnt: `Antrag abgelehnt${am}.`,
+    }[j.antrag] || "";
+  }
+
+  _tab_zuzahlung() {
+    const z = this._zz;
+    if (!z) return `<div class="leer">Die Zuzahlungen werden berechnet …</div>`;
+    const jahre = z.jahre || [];
+    const dieses = Number(heuteIso().slice(0, 4));
+    if (!jahre.some((x) => x.jahr === this._zjahr)) this._zjahr = (jahre.find((x) => x.jahr === dieses) || jahre[0])?.jahr ?? null;
+    const j = jahre.find((x) => x.jahr === this._zjahr);
+    if (!j) return `<div class="leer">Noch keine Zuzahlungen bekannt.</div>`;
+    const chips = `<div class="personen-wahl">${jahre.map((x) => `<button class="pchip ${x.jahr === j.jahr ? "an" : ""}" data-aktion="zz-jahr" data-jahr="${x.jahr}" title="${esc(this._zzStatusText(x))}"><i style="background:${this._zzFarbe(x)}"></i>${x.jahr}${x.verjaehrt ? " · verjährt" : ""}</button>`).join("")}</div>`;
+    const haushalt = this._person !== "alle" ? `<div class="hinweis">Die Belastungsgrenze gilt für den ganzen Haushalt – dieser Reiter zeigt immer alle Personen.</div>` : "";
+    return chips + haushalt + this._zzKopf(j) + `<div class="kacheln">${this._zzKacheln(j)}</div>`
+      + this._zzRechnung(j) + this._zzAufteilung(j) + this._zzListe(j) + this._zzHaushaltForm(j) + this._zzBelegForm(j) + this._zzWissen(j);
+  }
+
+  _zzKopf(j) {
+    const dieses = Number(heuteIso().slice(0, 4));
+    let titel; let text = "";
+    if (j.status === "erreicht") {
+      titel = `Belastungsgrenze ${j.jahr} erreicht${j.erreicht_am ? ` am ${datum(j.erreicht_am)}` : ""}`;
+      const antrag = this._zzAntragText(j);
+      if (j.verjaehrt) text = `${eur(j.zu_viel)} über der Grenze – für ${j.jahr} ist die Frist am ${datum(j.frist)} abgelaufen.`;
+      else if (antrag && j.antrag !== "abgelehnt") text = `${eur(j.zu_viel)} über der Grenze. ${antrag}`;
+      else if (j.jahr < dieses) text = `${eur(j.zu_viel)} über der Grenze – die Krankenkasse erstattet das auf Antrag, möglich bis ${datum(j.frist)}. ${antrag}`;
+      else text = `${eur(j.zu_viel)} über der Grenze – mit dem Antrag erstattet die Krankenkasse das und stellt einen Befreiungsausweis für den Rest des Jahres aus. ${antrag}`;
+    } else if (j.status === "offen") {
+      titel = j.jahr > dieses ? `Belastungsgrenze ${j.jahr}: ${eur(j.grenze)} (Schätzung)` : `Noch ${eur(j.rest)} bis zur Belastungsgrenze ${j.jahr}`;
+      text = [j.prognose ? `Hochgerechnet bis Jahresende etwa ${eur(j.prognose)} – nur aus den bekannten Zuzahlungen.` : "",
+        j.schaetzung ? `Bei gleichen Leistungen wie ${j.jahr - 1} wären es bis zu ${eur(j.schaetzung)}${j.schaetzung_faktor > 1 ? " (ab 2027 bis zu +50 %)" : ""}${j.vorauszahlung_lohnt ? " – die Vorauszahlung lohnt sich wahrscheinlich." : "."}` : "",
+        this._zzAntragText(j)].filter(Boolean).join(" ");
+    } else {
+      titel = `Zuzahlungen ${j.jahr}: ${eur(j.summe)}`;
+      text = j.verjaehrt
+        ? `Für ${j.jahr} ist die Frist am ${datum(j.frist)} abgelaufen – eine Erstattung ist nicht mehr möglich.`
+        : `Für die Belastungsgrenze fehlen die Bruttoeinnahmen des Haushalts von ${j.jahr} – unten unter „Haushalt und Einnahmen ${j.jahr}“ eintragen.`;
+    }
+    let balken = "";
+    if (j.grenze !== null && j.grenze !== undefined) {
+      const anteil = j.grenze > 0 ? Math.min(1, j.summe / j.grenze) : (j.summe > 0 ? 1 : 0);
+      balken = `<div class="zz-balken" role="img" aria-label="${esc(`${fmtZahl(anteil * 100, 0)} Prozent der Belastungsgrenze`)}"><i style="width:${(anteil * 100).toFixed(1)}%;background:${j.status === "erreicht" ? "var(--gut)" : "var(--akzent)"}"></i></div>
+        <div class="zz-balken-text"><span>${eur(j.summe)} Zuzahlungen</span><span>${j.anteil !== null && j.anteil !== undefined ? `${fmtZahl(j.anteil * 100, 0)} % · ` : ""}Grenze ${eur(j.grenze)}</span></div>`;
+    }
+    const notizen = [
+      j.einnahmen_aus ? `Einnahmen von ${j.einnahmen_aus} übernommen – Schätzung, bis du die von ${j.jahr} einträgst.` : "",
+      !j.eingestellt && j.uebernommen_aus ? `Haushalt (Partner, Kinder, chronisch krank) wie ${j.uebernommen_aus}.` : "",
+      j.verjaehrt ? "" : `Antrag und Erstattung für ${j.jahr} möglich bis ${datum(j.frist)}.`,
+    ].filter(Boolean);
+    return `<div class="zz-kopf" style="--f:${this._zzFarbe(j)}"><div class="gross">${esc(titel)}</div>${text ? `<p>${esc(text)}</p>` : ""}${balken}${notizen.map((n) => `<div class="klein">${esc(n)}</div>`).join("")}</div>`;
+  }
+
+  _zzKacheln(j) {
+    const e = j.einstellungen || {};
+    return [
+      this._kachel(`Zuzahlungen ${j.jahr}`, eur(j.summe), `${mz(j.anzahl, "Eintrag", "Einträge")} · Kasse ${eur(j.summe_kasse)} · Belege ${eur(j.summe_belege)}`, "mdi:cash-multiple"),
+      this._kachel("Belastungsgrenze", j.grenze !== null && j.grenze !== undefined ? eur(j.grenze) : "–", j.grenze !== null && j.grenze !== undefined ? `${j.prozent} % von ${eur(j.massgeblich)}${e.chronisch ? " · chronisch krank" : ""}` : "Einnahmen fehlen", "mdi:shield-check-outline"),
+      j.status === "erreicht"
+        ? this._kachel("Zu viel gezahlt", eur(j.zu_viel), j.erreicht_am ? `Grenze erreicht am ${datum(j.erreicht_am)}` : "", "mdi:cash-refund")
+        : this._kachel("Noch bis zur Grenze", j.rest !== null && j.rest !== undefined ? eur(j.rest) : "–", j.anteil !== null && j.anteil !== undefined ? `${fmtZahl(j.anteil * 100, 0)} % erreicht` : "", "mdi:flag-checkered"),
+      j.prognose ? this._kachel("Hochrechnung", eur(j.prognose), "bis Jahresende, aus den bekannten Zuzahlungen", "mdi:chart-line") : "",
+      j.schaetzung ? this._kachel(`Schätzung ${j.jahr}`, eur(j.schaetzung), j.schaetzung_faktor > 1 ? `aus ${j.jahr - 1}, mit bis zu +50 %` : `aus ${j.jahr - 1}`, "mdi:crystal-ball") : "",
+      this._kachel("Frist", datum(j.frist), j.verjaehrt ? "abgelaufen" : (this._zz?.antrag?.[j.antrag] || ""), "mdi:calendar-alert"),
+    ].join("");
+  }
+
+  _zzRechnung(j) {
+    const fb = j.freibetraege || {};
+    const e = j.einstellungen || {};
+    const z = [];
+    const minus = (p) => [`− ${esc(p.name)}`, `−${eur(p.betrag)}`];
+    if (j.brutto !== null && j.brutto !== undefined) {
+      z.push(["<b>Bruttoeinnahmen des Haushalts</b>", `<b>${eur(j.brutto)}</b>`]);
+      if ((e.einnahmen || []).length > 1) (e.einnahmen || []).forEach((x) => z.push([`<span class="zz-einzug">${esc(x.name)}</span>`, `<span class="zz-einzug">${eur(x.betrag)}</span>`]));
+      (fb.posten || []).forEach((p) => z.push(minus(p)));
+      z.push(["<b>= maßgebliche Einnahmen</b>", `<b>${eur(j.massgeblich)}</b>`]);
+      z.push([`× ${j.prozent} %${e.chronisch ? " (schwerwiegend chronisch krank im Haushalt)" : ""}`, ""]);
+      z.push([`<b>= Belastungsgrenze ${j.jahr}</b>`, `<b>${eur(j.grenze)}</b>`]);
+    } else {
+      z.push(["Bruttoeinnahmen des Haushalts", "<i>fehlen noch</i>"]);
+      (fb.posten || []).forEach((p) => z.push(minus(p)));
+      z.push([`× ${j.prozent} % = Belastungsgrenze ${j.jahr}`, "–"]);
+    }
+    z.push([`Gesetzliche Zuzahlungen ${j.jahr}`, eur(j.summe)]);
+    if (j.status === "erreicht") z.push(["<b>= zu viel gezahlt (Erstattung)</b>", `<b>${eur(j.zu_viel)}</b>`]);
+    else if (j.status === "offen") z.push(["<b>= noch bis zur Grenze</b>", `<b>${eur(j.rest)}</b>`]);
+    const tabelle = `<div class="tab-scroll"><table class="zz-rechnung"><tbody>${z.map(([a, b]) => `<tr><td>${a}</td><td class="zahl">${b}</td></tr>`).join("")}</tbody></table></div>`;
+    const notizen = [
+      `Werte ${fb.jahr_werte}: Bezugsgröße ${eur(fb.bezugsgroesse)} → Ehe- oder Lebenspartner ${eur(fb.partner_betrag)}, jeder weitere Angehörige ${eur(fb.weitere_betrag)}, je Kind ${eur(fb.kind_betrag)}.`,
+      fb.geschaetzt ? `Für ${j.jahr} sind die Werte noch nicht bekannt – gerechnet mit denen von ${fb.jahr_werte}.` : "",
+      fb.vorbehalt || "",
+      !(fb.posten || []).length ? "Ohne Partner, Kinder oder weitere Angehörige gibt es keine Freibeträge – unter „Haushalt und Einnahmen“ eintragen." : "",
+    ].filter(Boolean);
+    const text = PebsWeitergeben.text(
+      `Zuzahlungen und Belastungsgrenze ${j.jahr} (ganzer Haushalt)`,
+      j.brutto !== null && j.brutto !== undefined ? `Bruttoeinnahmen: ${eur(j.brutto)}` : "Bruttoeinnahmen: noch nicht eingetragen",
+      (fb.posten || []).map((p) => `− ${p.name}: ${eur(p.betrag)}`),
+      j.massgeblich !== null && j.massgeblich !== undefined ? `Maßgebliche Einnahmen: ${eur(j.massgeblich)}` : "",
+      j.grenze !== null && j.grenze !== undefined ? `Belastungsgrenze (${j.prozent} %): ${eur(j.grenze)}` : "",
+      `Gesetzliche Zuzahlungen: ${eur(j.summe)} (Kassendaten ${eur(j.summe_kasse)}, eigene Belege ${eur(j.summe_belege)})`,
+      j.status === "erreicht" ? `Zu viel gezahlt: ${eur(j.zu_viel)}${j.erreicht_am ? ` – Grenze erreicht am ${datum(j.erreicht_am)}` : ""}` : j.status === "offen" ? `Noch bis zur Grenze: ${eur(j.rest)}` : "",
+      j.verjaehrt ? "" : `Antrag und Erstattung möglich bis ${datum(j.frist)}`,
+    );
+    const wg = PebsWeitergeben.knoepfe(this, { id: `zz:${j.jahr}`, titel: `Zuzahlungen und Belastungsgrenze ${j.jahr}`, text, quelle: HERKUNFT, tags: ["Gesundheit", "Finanzen"] });
+    return `<section class="box zz-box"><h4>So wird gerechnet</h4>${tabelle}${notizen.map((n) => `<div class="klein">${esc(n)}</div>`).join("")}${this._quelle(fb.quelle)}${fb.vorbehalt_quelle ? this._quelle(fb.vorbehalt_quelle) : ""}${this._quelle("zuzahlung")}${this._quelle("zz_chroniker")}${wg}</section>`;
+  }
+
+  _zzAufteilung(j) {
+    if (!j.anzahl) return "";
+    const farbBereich = { arznei: "arznei", hilfsmittel: "hilfsmittel", heilmittel: "heilmittel", krankenhaus: "krankenhaus", reha: "krankenhaus" };
+    const gruppen = {};
+    for (const e of j.eintraege || []) {
+      if (!e.zaehlt) continue;
+      const b = farbBereich[e.art] || "sonstige";
+      if (!gruppen[b]) gruppen[b] = MONATE.map(() => 0);
+      gruppen[b][Number(String(e.datum).slice(5, 7)) - 1] += e.betrag;
+    }
+    const reihen = BEREICH_REIHE.filter((b) => gruppen[b]).map((b) => ({ name: this._bName(b, true), farbe: this._bFarbe(b), werte: gruppen[b].map((v) => Math.round(v * 100) / 100) }));
+    const summen = MONATE.map((_, i) => reihen.reduce((s, r) => s + r.werte[i], 0));
+    const diagramm = this._saeulen({ labels: MONATE, reihen, breite: this._wHalb, hoehe: 190, fmt: (v) => eur(v), achsFmt: (v) => fmtZahl(v, 0) })
+      + (reihen.length > 1 ? this._legende(reihen.map((r) => [r.name, r.farbe])) : "")
+      + this._tabelle(["Monat", ...reihen.map((r) => r.name), "Summe"], MONATE.map((m, i) => [m, ...reihen.map((r) => eur(r.werte[i])), eur(summen[i])]));
+    const arten = `<div class="tab-scroll"><table class="liste"><thead><tr><th>Art</th><th class="zahl">Einträge</th><th class="zahl">Summe</th></tr></thead><tbody>${(j.je_art || []).map((a) => `<tr><td><ha-icon class="mini" icon="${esc(this._zz?.arten_icons?.[a.art] || "mdi:circle-small")}"></ha-icon> ${esc(a.name)}</td><td class="zahl">${fmtZahl(a.anzahl, 0)}</td><td class="zahl">${eur(a.summe)}</td></tr>`).join("")}</tbody></table></div>`;
+    const mehrere = (j.je_person || []).length > 1 || this._aktivePersonen.length > 1;
+    const personen = mehrere ? `<div class="tab-scroll"><table class="liste"><thead><tr><th>Person</th><th class="zahl">Einträge</th><th class="zahl">Summe</th></tr></thead><tbody>${(j.je_person || []).map((p) => `<tr><td>${p.person ? `<i class="punkt" style="background:${this._personFarbe(p.person)}"></i>` : ""}${esc(this._personName(p.person))}</td><td class="zahl">${fmtZahl(p.anzahl, 0)}</td><td class="zahl">${eur(p.summe)}</td></tr>`).join("")}</tbody></table></div><div class="klein">Kinder unter 18 zahlen keine Zuzahlungen (außer Fahrkosten) – ihr Anteil ist daher meist 0.</div>` : "";
+    return `<div class="diagramm-raster">${this._karte(`Zuzahlungen ${j.jahr} je Monat`, diagramm, "nur angerechnete Zuzahlungen, nach Bereich")}${this._karte("Nach Art", arten)}${personen ? this._karte("Nach Person", personen) : ""}</div>`;
+  }
+
+  _zzListe(j) {
+    const liste = (j.eintraege || []).slice().reverse();
+    if (!liste.length) return `<div class="leer klein">Für ${j.jahr} sind noch keine Zuzahlungen bekannt. Sie kommen aus der Patientenquittung der Kasse – oder trag unten Belege ein.</div>`;
+    const index = new Map((this._d?.zeilen || []).map((x) => [x.id, x]));
+    const mehrere = this._aktivePersonen.length > 1;
+    const html = liste.map((e) => {
+      const z = e.zeile ? index.get(e.zeile) : null;
+      const was = e.quelle === "beleg"
+        ? [e.ort, e.preis ? `Preis ${eur(e.preis)}` : "", e.tage ? tage(e.tage) : "", e.notiz].filter(Boolean).join(" · ")
+        : (z ? [z.e ? this._erbName(z.e) : "", (z.am || []).map((m) => m.n).filter(Boolean).slice(0, 2).join(", ")].filter(Boolean).join(" · ") : "");
+      const chips = [
+        e.quelle === "beleg" ? this._chip("eigener Beleg", "mdi:receipt-text-outline") : this._chip(QUELLE_ART[z?.qa] || "Kassendaten", "mdi:bank-outline"),
+        e.berechnet ? this._chip("ausgerechnet", "mdi:calculator") : "",
+        !e.zaehlt ? this._chip(e.doppelt ? "doppelt – zählt einmal" : "zählt nicht", "mdi:minus-circle-outline", "aus") : "",
+      ].join("");
+      const knoepfe = e.quelle === "beleg" ? `<div class="klein quelle-zeile"><button class="link" data-aktion="zz-beleg-bearbeiten" data-id="${esc(e.id)}">bearbeiten</button> · <button class="link" data-aktion="zz-beleg-loeschen" data-id="${esc(e.id)}">löschen</button></div>` : "";
+      return `<div class="leistung${e.zaehlt ? "" : " zz-aus"}"><div class="l-datum">${datum(e.datum)}</div><div class="l-inhalt"><div class="l-kopf"><b class="geld">${eur(e.betrag)}</b> <span>${esc(this._zzArt(e))}</span>${chips}${mehrere ? `<span class="klein">${esc(this._personName(e.person))}</span>` : ""}</div>${was ? `<div class="klein">${esc(was)}</div>` : ""}${e.grund ? `<div class="klein">${esc(e.grund)}</div>` : ""}${knoepfe}</div></div>`;
+    }).join("");
+    const n = j.nicht_angerechnet || {};
+    const nicht = [
+      n.keine_zuzahlung?.anzahl ? `${eur(n.keine_zuzahlung.summe)} keine gesetzliche Zuzahlung (z. B. Eigenanteil Zahnersatz)` : "",
+      n.doppelt?.anzahl ? `${mz(n.doppelt.anzahl, "Beleg", "Belege")} auch in den Kassendaten (${eur(n.doppelt.summe)} zählen einmal)` : "",
+      n.ausgelassen?.anzahl ? `${eur(n.ausgelassen.summe)} nicht gezählt – Einstellung „${this._zz?.quellen?.[j.einstellungen?.quelle] || ""}“` : "",
+    ].filter(Boolean);
+    return `<details class="neu" data-zz="liste"${this._zzIstOffen("liste", false) ? " open" : ""}><summary>Alle Einträge ${j.jahr} (${fmtZahl(liste.length, 0)})</summary>
+      ${nicht.length ? `<div class="klein">Nicht angerechnet: ${esc(nicht.join(" · "))}</div>` : ""}<div class="zz-liste">${html}</div></details>`;
+  }
+
+  _zzHaushaltForm(j) {
+    const z = this._zz || {};
+    const e = j.einstellungen || {};
+    const einnahmen = [...(e.einnahmen || []), { name: "", betrag: "" }, { name: "", betrag: "" }];
+    // je Jahr merken: ohne Einnahmen steht das Formular offen, sonst zu
+    const offen = this._zzIstOffen(`haushalt:${j.jahr}`, j.status === "einnahmen_fehlen" && !j.verjaehrt && Number(j.jahr) <= Number(heuteIso().slice(0, 4)));
+    const merk = !j.eingestellt && (j.uebernommen_aus || j.einnahmen_aus) ? ` · vorausgefüllt aus ${j.einnahmen_aus || j.uebernommen_aus}` : "";
+    const auswahl = (name, werte, gewaehlt) => `<select name="${name}">${Object.entries(werte || {}).map(([k, v]) => `<option value="${esc(k)}" ${k === gewaehlt ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>`;
+    return `<details class="neu" data-zz="haushalt:${j.jahr}"${offen ? " open" : ""}><summary>Haushalt und Einnahmen ${j.jahr}${esc(merk)}</summary>
+      <form data-form="zz-jahr" data-id="${j.jahr}" class="formular">
+        <small>Bruttoeinnahmen aller im Haushalt im Kalenderjahr ${j.jahr} (du, Ehe- oder Lebenspartner, Kinder): Gehälter und Renten brutto, Einnahmen aus Vermietung, Zinsen und Kapitalerträge. Kinder-, Pflege- und Wohngeld zählen nicht. Die Integration zählt alles zusammen.</small>
+        ${einnahmen.map((x, i) => `<div class="breit-feld zz-paar"><label>Einnahme ${i + 1}<input name="e_name_${i}" value="${esc(x.name)}" placeholder="z. B. Gehalt brutto"></label><label>Betrag im Jahr (€)<input name="e_betrag_${i}" inputmode="decimal" value="${x.betrag !== "" ? esc(fmtEingabe(x.betrag)) : ""}" placeholder="0,00"></label></div>`).join("")}
+        ${(e.einnahmen || []).length ? `<div class="breit-feld klein">Summe: <b>${eur((e.einnahmen || []).reduce((s, x) => s + Number(x.betrag || 0), 0))}</b> – mehr Zeilen gibt es nach dem Speichern.</div>` : ""}
+        <label class="zeile"><input type="checkbox" name="partner" ${e.partner ? "checked" : ""}> Ehe- oder Lebenspartner im Haushalt</label>
+        <label>Kinder<input type="number" name="kinder" min="0" max="20" step="1" value="${Number(e.kinder || 0)}"></label>
+        <label>weitere Angehörige<input type="number" name="weitere" min="0" max="20" step="1" value="${Number(e.weitere || 0)}"></label>
+        <label class="zeile"><input type="checkbox" name="chronisch" ${e.chronisch ? "checked" : ""}> jemand im Haushalt ist schwerwiegend chronisch krank (1 %)</label>
+        <label>Zuzahlungen zählen aus${auswahl("quelle", z.quellen, e.quelle || "beides")}</label>
+        <label>Antrag bei der Kasse${auswahl("antrag", z.antrag, e.antrag || "offen")}</label>
+        <label>Datum zum Antrag<input type="date" name="antrag_datum" value="${esc(e.antrag_datum || "")}"></label>
+        <label>erstattet (€)<input name="erstattet" inputmode="decimal" value="${e.erstattet ? esc(fmtEingabe(e.erstattet)) : ""}" placeholder="0,00"></label>
+        <label class="breit-feld">Notiz<textarea name="notiz" rows="2">${esc(e.notiz || "")}</textarea></label>
+        <small>Kinder zählen bis zum Jahr, in dem sie 18 werden, danach, solange sie familienversichert sind. Partner ohne Trauschein zählen nicht. Schwerwiegend chronisch krank: seit mindestens einem Jahr mindestens einmal im Quartal wegen derselben Krankheit in ärztlicher Behandlung und z. B. Pflegegrad 3, GdB 60 oder eine dauerhafte Versorgung nötig – die Kasse braucht dazu eine Bescheinigung vom Arzt. Dann gilt 1 % für den ganzen Haushalt.</small>
+        <div class="knoepfe"><button class="knopf" type="submit">Speichern</button>${j.eingestellt ? `<button class="knopf flach" type="button" data-aktion="zz-jahr-loeschen" data-jahr="${j.jahr}">Angaben ${j.jahr} löschen</button>` : ""}</div>
+      </form></details>`;
+  }
+
+  _zzBelegForm(j) {
+    const z = this._zz || {};
+    const b = this._zzBearbeiten ? (j.eintraege || []).find((e) => e.id === this._zzBearbeiten && e.quelle === "beleg") : null;
+    const heute = heuteIso();
+    const r = (z.regeln || {})[j.jahr >= 2027 ? "ab_2027" : "bis_2026"] || {};
+    const offen = b ? true : this._zzIstOffen("beleg", false);
+    const vorgabe = b?.datum || (String(j.jahr) === heute.slice(0, 4) ? heute : "");
+    const arten = Object.entries(z.arten || {}).map(([k, n]) => `<option value="${esc(k)}" ${k === (b?.art || "arznei") ? "selected" : ""}>${esc(n)}</option>`).join("");
+    return `<details class="neu" data-zz="beleg"${offen ? " open" : ""}><summary>${b ? `Beleg vom ${datum(b.datum)} bearbeiten` : `Beleg eintragen (${j.jahr})`}</summary>
+      <form data-form="zz-beleg" data-id="${esc(b?.id || "")}" class="formular">
+        <label>Datum<input type="date" name="datum" value="${esc(vorgabe)}" min="${j.jahr}-01-01" max="${j.jahr}-12-31" required></label>
+        ${this._personAuswahl("person", b ? b.person : (this._person !== "alle" ? this._person : ""), "ohne Zuordnung")}
+        <label>Art<select name="art">${arten}</select></label>
+        <label>Zuzahlung laut Quittung (€)<input name="betrag" inputmode="decimal" value="${b && !b.berechnet ? esc(fmtEingabe(b.betrag)) : ""}" placeholder="${b?.berechnet ? esc(`${fmtEingabe(b.betrag)} (ausgerechnet)`) : "z. B. 5,00"}"></label>
+        <label>oder Preis (€) zum Ausrechnen<input name="preis" inputmode="decimal" value="${b?.preis ? esc(fmtEingabe(b.preis)) : ""}" placeholder="Apothekenpreis"></label>
+        <label>oder Tage (Krankenhaus, Reha)<input type="number" name="tage" min="0" max="366" step="1" value="${b?.tage || ""}"></label>
+        <label>Abgabestelle<input name="ort" value="${esc(b?.ort || "")}" placeholder="Apotheke, Praxis, Klinik"></label>
+        <label class="breit-feld">Notiz<input name="notiz" value="${esc(b?.notiz || "")}"></label>
+        <small>Am genauesten ist der Betrag auf der Quittung. Ohne Betrag rechnet die Integration die gesetzliche Zuzahlung ${j.jahr} aus: 10 % des Preises, mindestens ${eur(r.min)}, höchstens ${eur(r.max)} je Packung, Hilfsmittel oder Fahrt (nie mehr als der Preis); Heilmittel und häusliche Krankenpflege 10 % plus ${eur(r.verordnung)} je Verordnung; Krankenhaus und Reha ${eur(r.tag)} je Tag (Krankenhaus höchstens ${z.kh_tage_max || 28} Tage im Jahr). Steht der Beleg mit gleichem Betrag auch in den Kassendaten, zählt er einmal.</small>
+        <div class="knoepfe"><button class="knopf" type="submit">${b ? "Änderung speichern" : "Beleg speichern"}</button>${b ? `<button class="knopf flach" type="button" data-aktion="zz-beleg-abbrechen">Abbrechen</button>` : ""}</div>
+      </form></details>`;
+  }
+
+  _zzWissen(j) {
+    const r26 = (this._zz?.regeln || {}).bis_2026 || {};
+    const r27 = (this._zz?.regeln || {}).ab_2027 || {};
+    const zaehlt = `<div class="hinweis-box info"><ha-icon icon="mdi:scale-balance"></ha-icon><div><b>Was zählt – und was nicht</b>
+      <p>Angerechnet werden die gesetzlichen Zuzahlungen aller im Haushalt: Arznei- und Verbandmittel, Heilmittel (z. B. Physiotherapie), Hilfsmittel, Krankenhaus und Reha, Fahrkosten, häusliche Krankenpflege und Haushaltshilfe. Nicht angerechnet: Eigenanteile beim Zahnersatz, Mehrkosten über dem Festbetrag, rezeptfreie oder privat bezahlte Mittel und Leistungen.</p>${this._quelle("zz_anrechenbar")}</div></div>`;
+    const antrag = `<div class="hinweis-box info"><ha-icon icon="mdi:file-document-edit-outline"></ha-icon><div><b>Antrag bei der Krankenkasse</b>
+      <p>Mitschicken: Einkommensnachweise aller im Haushalt (z. B. Lohnabrechnungen, Steuer- oder Rentenbescheid), die Quittungen mit Namen – viele Apotheken drucken eine Jahresaufstellung – und für 1 % die Bescheinigung vom Arzt. Ist die Grenze erreicht, erstattet die Kasse den Rest und stellt einen Befreiungsausweis für den Rest des Jahres aus. Für vergangene Jahre geht das bis vier Jahre nach Jahresende (für 2022 bis 31.12.2026) – ein schriftlicher Antrag hemmt die Verjährung.</p>
+      <p>Vorauszahlung: Wer sicher über die Grenze kommt, zahlt sie vorab und ist ab dem ersten Rezept befreit – bei der DAK für das kommende Jahr vom 15.09. bis 31.12.</p>${this._quelle("zz_verbraucher")}${this._quelle("zz_verjaehrung")}${this._quelle("zz_vorauszahlung")}</div></div>`;
+    const neu = Number(j.jahr) >= 2026 ? `<div class="hinweis-box info"><ha-icon icon="mdi:calendar-arrow-right"></ha-icon><div><b>Ab 1. Januar 2027: Zuzahlungen +50 %</b>
+      <p>Je Packung 10 % des Preises, mindestens ${eur(r27.min)} statt ${eur(r26.min)}, höchstens ${eur(r27.max)} statt ${eur(r26.max)}; Krankenhaus ${eur(r27.tag)} statt ${eur(r26.tag)} je Tag; Heilmittel 10 % plus ${eur(r27.verordnung)} statt ${eur(r26.verordnung)} je Verordnung. Die Belastungsgrenze bleibt bei 2 % bzw. 1 %.</p>${this._quelle("zz_regeln_2027")}</div></div>` : "";
+    return `<details class="neu" data-zz="wissen"${this._zzIstOffen("wissen", false) ? " open" : ""}><summary>Gut zu wissen: was zählt, Antrag und Fristen${neu ? ", ab 2027" : ""}</summary>${zaehlt + antrag + neu}</details>`;
+  }
+
   // ------------------------------------------------------------------ Tab: Kommunikation
 
   _tab_kommunikation() {
@@ -3607,6 +3937,14 @@ class PebsKKLeistungenKarte extends HTMLElement {
       @media (max-width: 520px) { .breit { display: none; } .l-datum { min-width: 74px; } .kacheln { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); } }
       @media print { .tabs, .knoepfe, .suchzeile, details.bearbeiten, form, .ablage, details.pebs-hilfe { display: none; } }
       details.pebs-hilfe { border: 1px dashed var(--divider-color); border-radius: 10px; padding: 6px 10px; margin: 8px 0; }
+      .zz-kopf { border: 1px solid var(--rand); border-left: 4px solid var(--f, var(--akzent)); border-radius: 12px; padding: 10px 12px; margin: 4px 0 10px; }
+      .zz-kopf .gross { font-size: 18px; } .zz-kopf p { margin: 4px 0; font-size: 13px; }
+      .zz-balken { height: 12px; border-radius: 6px; background: var(--leerfeld); overflow: hidden; margin: 8px 0 4px; }
+      .zz-balken i { display: block; height: 100%; border-radius: 6px; min-width: 2px; }
+      .zz-balken-text { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+      .zz-box { margin: 10px 0; } table.zz-rechnung td { font-size: 13px; } table.zz-rechnung td:first-child { width: 72%; }
+      .zz-paar { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 6px 10px; }
+      .zz-einzug { padding-left: 14px; color: var(--ink2); } .zz-aus { opacity: .62; } .zz-liste { max-height: 560px; overflow: auto; }
       details.pebs-hilfe > summary { cursor: pointer; list-style: none; display: flex; gap: 6px; align-items: center; color: var(--akzent); font-size: 13px; font-weight: 500; margin: 0; }
       details.pebs-hilfe > summary::-webkit-details-marker { display: none; }
       details.pebs-hilfe > summary ha-icon { --mdc-icon-size: 18px; flex: none; }

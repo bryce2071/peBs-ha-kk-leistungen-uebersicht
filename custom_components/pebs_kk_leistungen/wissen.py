@@ -43,6 +43,43 @@ Q: dict[str, dict[str, str]] = {
                "stand": "2026-07-10"},
     "zuzahlung": {"titel": "§ 61 und § 62 SGB V (Zuzahlungen, Belastungsgrenze 2 %, chronisch Kranke 1 %)",
                   "url": "https://www.gesetze-im-internet.de/sgb_5/__62.html", "stand": "2026"},
+    "zz_freibetraege": {"titel": "Finanztip: Zuzahlungsbefreiung – Freibeträge für Ehepartner und Kinder 2021 bis "
+                                 "2026 (15 % der Bezugsgröße, Kinderfreibetrag nach § 32 Abs. 6 EStG)",
+                        "url": "https://www.finanztip.de/gkv/zuzahlungsbefreiung/", "stand": "2026-04-22"},
+    "zz_2027": {"titel": "Zuzahlungen 2027: Bezugsgröße 49.560 €, Freibetrag Ehepartner 7.434 €, weitere Angehörige "
+                         "4.956 €, Zuzahlungen +50 %",
+                "url": "https://www.buerger-geld.org/finanzen/zuzahlungen/", "stand": "2026-12-08"},
+    "zz_kind_2027": {"titel": "Deutscher Bundestag: Jahressteuergesetz 2026 – Kinderfreibetrag 2027 7.128 € "
+                              "(mit Betreuungsfreibetrag 2.928 € = 10.056 € je Kind; Bundesrat ausstehend)",
+                     "url": "https://www.bundestag.de/dokumente/textarchiv/2026/kw46-de-jahressteuergesetz-1232588",
+                     "stand": "2026-11-12"},
+    "zz_regeln_2027": {"titel": "Techniker Krankenkasse: Gesundheitsreform – Zuzahlungsbeträge ab 2027 (+50 %)",
+                       "url": "https://www.tk.de/techniker/versicherung/tk-leistungen/"
+                              "gesundheitsreform-2026-2027-zusammenfassung-2221204",
+                       "stand": "2026-12"},
+    "zz_anrechenbar": {"titel": "Techniker Krankenkasse: Welche Zuzahlungen werden angerechnet? (nicht: Zahnersatz, "
+                                "Mehrkosten über dem Festbetrag, private Leistungen)",
+                       "url": "https://www.tk.de/techniker/versicherung/tk-leistungen/weitere-leistungen/"
+                              "zuzahlung-und-erstattung/anrechenbare-zuzahlungen-zuzahlungsbefreiung-2002452",
+                       "stand": "2026"},
+    "zz_chroniker": {"titel": "Bundesgesundheitsministerium: Belastungsgrenze – 1 % gilt bei schwerwiegend chronisch "
+                              "Kranken für den gesamten Familienhaushalt",
+                     "url": "https://www.bundesgesundheitsministerium.de/service/begriffe-von-a-z/b/"
+                            "belastungsgrenze.html",
+                     "stand": "2026-04-13"},
+    "zz_verbraucher": {"titel": "Verbraucherzentrale: Zuzahlungen – die Regeln für eine Befreiung (Angehörige, "
+                                "Kinder bis zum Jahr, in dem sie 18 werden, Unterlagen)",
+                       "url": "https://www.verbraucherzentrale.de/wissen/gesundheit-pflege/krankenversicherung/"
+                              "zuzahlungen-die-regeln-fuer-eine-befreiung-11108",
+                       "stand": "2025-12-17"},
+    "zz_verjaehrung": {"titel": "§ 45 SGB I: Ansprüche verjähren vier Jahre nach Ende des Kalenderjahres; ein "
+                                "schriftlicher Antrag hemmt die Verjährung",
+                       "url": "https://www.gesetze-im-internet.de/sgb_1/__45.html", "stand": "2026"},
+    "zz_vorauszahlung": {"titel": "DAK-Gesundheit: Zuzahlungsbefreiung im Voraus (für das kommende Jahr vom 15.09. "
+                                  "bis 31.12. möglich)",
+                         "url": "https://www.dak.de/dak/ihr-anliegen/zuzahlungsbefreiung/"
+                                "zuzahlungsbefreiung-im-voraus_20510",
+                         "stand": "2026-12"},
     "efzg": {"titel": "§ 3 Entgeltfortzahlungsgesetz (bis zu 6 Wochen je Krankheit; dieselbe Krankheit: neuer "
                       "Anspruch nach 6 Monaten ohne AU oder 12 Monate nach Beginn der ersten AU); Krankengeld bis zu "
                       "78 Wochen in 3 Jahren (§ 48 SGB V)",
@@ -943,9 +980,35 @@ BONUSHEFT = {
 }
 ZUZAHLUNG_TEXT = (
     "Zuzahlung bei Arzneimitteln bis Ende 2026: 10 % des Preises, mindestens 5 €, höchstens 10 € je Packung; ab "
-    "2027 steigen die Zuzahlungen um 50 %. Mehr als 2 % der jährlichen Bruttoeinnahmen (chronisch Kranke 1 %) muss "
-    "niemand zuzahlen – darüber hinaus kann man sich bei der Krankenkasse befreien lassen."
+    "2027 mindestens 7,50 €, höchstens 15 €. Mehr als 2 % der jährlichen Bruttoeinnahmen des Haushalts nach "
+    "Freibeträgen (chronisch Kranke 1 %) muss niemand zuzahlen – darüber hinaus kann man sich bei der Krankenkasse "
+    "befreien lassen. Der Reiter „Zuzahlungen“ rechnet die Belastungsgrenze aus."
 )
+
+# Zuzahlungsbefreiung (§ 62 SGB V): jährliche Bezugsgröße (§ 18 SGB IV; in der Krankenversicherung gilt
+# bundeseinheitlich der Westwert) und steuerlicher Freibetrag je Kind (§ 32 Abs. 6 Satz 1 und 2 EStG:
+# Kinderfreibetrag und Freibetrag für Betreuung, Erziehung oder Ausbildung für beide Eltern). Abzug vom
+# Familienbrutto: erster Angehöriger 15 %, jeder weitere 10 % der Bezugsgröße, jedes Kind der Freibetrag je Kind.
+ZUZAHLUNG_WERTE: dict[int, dict[str, Any]] = {
+    2021: {"bezugsgroesse": 39480, "kind": 8388, "quelle": "zz_freibetraege"},
+    2022: {"bezugsgroesse": 39480, "kind": 8548, "quelle": "zz_freibetraege"},
+    2023: {"bezugsgroesse": 40740, "kind": 8952, "quelle": "zz_freibetraege"},
+    2024: {"bezugsgroesse": 42420, "kind": 9312, "quelle": "zz_freibetraege"},
+    2025: {"bezugsgroesse": 44940, "kind": 9600, "quelle": "zz_freibetraege"},
+    2026: {"bezugsgroesse": 47460, "kind": 9756, "quelle": "zz_freibetraege"},
+    2027: {"bezugsgroesse": 49560, "kind": 10056, "quelle": "zz_2027",
+           "vorbehalt": "Freibetrag je Kind 2027: vom Bundestag beschlossen (Jahressteuergesetz 2026), die "
+                        "Zustimmung des Bundesrats am 18.12.2026 stand bei dieser Version noch aus.",
+           "vorbehalt_quelle": "zz_kind_2027"},
+}
+# Zuzahlung je Leistung (§ 61 SGB V): 10 % des Preises zwischen Mindest- und Höchstbetrag (nie mehr als der Preis),
+# Krankenhaus und stationäre Reha je Tag, Heilmittel und häusliche Krankenpflege 10 % plus ein Betrag je Verordnung.
+ZUZAHLUNG_REGELN: dict[str, dict[str, Any]] = {
+    "bis_2026": {"prozent": 10, "min": 5.0, "max": 10.0, "tag": 10.0, "verordnung": 10.0, "quelle": "zuzahlung"},
+    "ab_2027": {"prozent": 10, "min": 7.5, "max": 15.0, "tag": 15.0, "verordnung": 15.0, "quelle": "zz_regeln_2027"},
+}
+KRANKENHAUS_TAGE_MAX = 28  # Zuzahlung im Krankenhaus für höchstens 28 Tage je Kalenderjahr
+ZUZAHLUNG_STAND = "2026-12-16"
 LEISTUNGSAUSKUNFT_TEXT = (
     "Die DAK stellt die Leistungsauskunft einmal jährlich in die ePA. Sie zeigt die abgerechneten Leistungen, "
     "behandelnden Personen und Diagnosen der letzten 10 Jahre. Die Übermittlung kann bis zu neun Monate dauern – "

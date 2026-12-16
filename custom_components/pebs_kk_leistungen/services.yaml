@@ -253,3 +253,136 @@ an_paperless_senden:
       example: "datei:leistungsauskunft.pdf"
       selector:
         text:
+
+zuzahlung_jahr_speichern:
+  fields:
+    jahr:
+      required: true
+      example: 2026
+      selector:
+        number:
+          min: 2000
+          max: 2100
+          mode: box
+    einnahmen:
+      example: '[{"name": "Gehalt", "betrag": 52000}]'
+      selector:
+        object:
+    partner:
+      selector:
+        boolean:
+    kinder:
+      selector:
+        number:
+          min: 0
+          max: 20
+          mode: box
+    weitere:
+      selector:
+        number:
+          min: 0
+          max: 20
+          mode: box
+    chronisch:
+      selector:
+        boolean:
+    quelle:
+      selector:
+        select:
+          translation_key: zz_quelle
+          options:
+            - beides
+            - kasse
+            - belege
+    antrag:
+      selector:
+        select:
+          translation_key: zz_antrag
+          options:
+            - offen
+            - vorauszahlung
+            - beantragt
+            - befreit
+            - erstattet
+            - abgelehnt
+    antrag_datum:
+      selector:
+        date:
+    erstattet:
+      selector:
+        number:
+          min: 0
+          max: 100000
+          step: 0.01
+          mode: box
+          unit_of_measurement: "€"
+    notiz:
+      selector:
+        text:
+          multiline: true
+    loeschen:
+      selector:
+        boolean:
+
+zuzahlung_beleg_speichern:
+  fields:
+    id:
+      selector:
+        text:
+    datum:
+      required: true
+      selector:
+        date:
+    person:
+      selector:
+        text:
+    art:
+      required: true
+      selector:
+        select:
+          translation_key: zz_art
+          options:
+            - arznei
+            - hilfsmittel
+            - heilmittel
+            - krankenhaus
+            - reha
+            - fahrkosten
+            - pflege
+            - haushaltshilfe
+            - sonstige
+    betrag:
+      selector:
+        number:
+          min: 0
+          max: 100000
+          step: 0.01
+          mode: box
+          unit_of_measurement: "€"
+    preis:
+      selector:
+        number:
+          min: 0
+          max: 1000000
+          step: 0.01
+          mode: box
+          unit_of_measurement: "€"
+    tage:
+      selector:
+        number:
+          min: 0
+          max: 366
+          mode: box
+    ort:
+      selector:
+        text:
+    notiz:
+      selector:
+        text:
+
+zuzahlung_beleg_loeschen:
+  fields:
+    id:
+      required: true
+      selector:
+        text:

@@ -169,6 +169,36 @@
         "umfrage": "Survey",
         "sonstiges": "Other"
       }
+    },
+    "zz_quelle": {
+      "options": {
+        "beides": "Insurer data and own receipts",
+        "kasse": "Insurer data only",
+        "belege": "Own receipts only"
+      }
+    },
+    "zz_antrag": {
+      "options": {
+        "offen": "Not applied",
+        "vorauszahlung": "Paid in advance",
+        "beantragt": "Applied",
+        "befreit": "Exempt",
+        "erstattet": "Refunded",
+        "abgelehnt": "Rejected"
+      }
+    },
+    "zz_art": {
+      "options": {
+        "arznei": "Medicines and dressings",
+        "hilfsmittel": "Medical aids",
+        "heilmittel": "Therapy",
+        "krankenhaus": "Hospital",
+        "reha": "Rehabilitation",
+        "fahrkosten": "Travel costs",
+        "pflege": "Home nursing",
+        "haushaltshilfe": "Household help",
+        "sonstige": "Other"
+      }
     }
   },
   "services": {
@@ -449,6 +479,112 @@
         "dokument": {
           "name": "Document",
           "description": "Key of the uploaded file."
+        }
+      }
+    },
+    "zuzahlung_jahr_speichern": {
+      "name": "Co-payments: save year",
+      "description": "Save or reset the household income and family of a year for the co-payment limit.",
+      "fields": {
+        "jahr": {
+          "name": "Year",
+          "description": "Calendar year."
+        },
+        "einnahmen": {
+          "name": "Income",
+          "description": "List of gross income of everyone in the household with name and amount (replaces the list)."
+        },
+        "partner": {
+          "name": "Spouse or partner",
+          "description": "Spouse or registered partner lives in the household."
+        },
+        "kinder": {
+          "name": "Children",
+          "description": "Children up to the year they turn 18, after that only family-insured ones."
+        },
+        "weitere": {
+          "name": "Other relatives",
+          "description": "Other relatives in the household accepted by the insurer."
+        },
+        "chronisch": {
+          "name": "Chronically ill",
+          "description": "Someone in the household is seriously chronically ill – limit 1 %."
+        },
+        "quelle": {
+          "name": "Co-payments from",
+          "description": "Which co-payments count."
+        },
+        "antrag": {
+          "name": "Application",
+          "description": "Status of the application at the insurer."
+        },
+        "antrag_datum": {
+          "name": "Date",
+          "description": "Date of the application status."
+        },
+        "erstattet": {
+          "name": "Refunded",
+          "description": "Amount refunded by the insurer."
+        },
+        "notiz": {
+          "name": "Note",
+          "description": "Own note."
+        },
+        "loeschen": {
+          "name": "Reset",
+          "description": "Delete all entries of this year."
+        }
+      }
+    },
+    "zuzahlung_beleg_speichern": {
+      "name": "Co-payments: save receipt",
+      "description": "Add or change an own receipt of a statutory co-payment. Without an amount it is calculated from price or days.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "Only to change an own receipt."
+        },
+        "datum": {
+          "name": "Date",
+          "description": "Day of the co-payment."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Key of the person."
+        },
+        "art": {
+          "name": "Type",
+          "description": "What the co-payment was for."
+        },
+        "betrag": {
+          "name": "Amount",
+          "description": "Co-payment paid according to the receipt."
+        },
+        "preis": {
+          "name": "Price",
+          "description": "Price of the item or prescription – to calculate a missing amount."
+        },
+        "tage": {
+          "name": "Days",
+          "description": "Days in hospital or rehab – to calculate."
+        },
+        "ort": {
+          "name": "Place",
+          "description": "Pharmacy, practice or clinic."
+        },
+        "notiz": {
+          "name": "Note",
+          "description": "Own note."
+        }
+      }
+    },
+    "zuzahlung_beleg_loeschen": {
+      "name": "Co-payments: delete receipt",
+      "description": "Delete an own receipt.",
+      "fields": {
+        "id": {
+          "name": "ID",
+          "description": "Receipt ID."
         }
       }
     }
