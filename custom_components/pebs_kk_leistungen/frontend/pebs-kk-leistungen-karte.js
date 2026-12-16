@@ -5,7 +5,7 @@
  * Tooltip und Tabellenansicht zu jedem Diagramm.
  * Optionen: tab (Start-Reiter), person (Schlüssel oder person.xyz), titel.
  */
-const VERSION = "1.10.0";
+const VERSION = "1.10.1";
 const DOMAIN = "pebs_kk_leistungen";
 const HERKUNFT = "peBs Krankenkassenleistungen";
 const STATUS_SENSOR = "sensor.pebs_kk_status";
@@ -2164,6 +2164,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
         "Unter jeder Krankmeldung: <b>Kopieren</b>, <b>Teilen</b>, <b>Als Aufgabe</b> und <b>Claude fragen</b>.",
       ],
       zuzahlung: [
+        "<b>Kurz erklärt (neu in 1.10.1):</b> Zugeklappt oben im Reiter steht, wie die Zuzahlungsbefreiung funktioniert – welche Summen gebildet werden, die Freibeträge je Jahr (2021–2027), was zählt, was die Krankenkasse braucht, Fristen, Vorauszahlung und die Änderungen ab 2027, jeweils mit Quelle.",
         "<b>Neu in 1.10.0:</b> Der Reiter rechnet je Kalenderjahr die <b>Belastungsgrenze</b> für den ganzen Haushalt aus und vergleicht sie mit den Zuzahlungen. Er zeigt immer alle Personen – die Grenze gilt für den Haushalt.",
         "<b>So wird gerechnet:</b> Bruttoeinnahmen aller im Haushalt minus Freibeträge (Ehe- oder Lebenspartner 15 % der Bezugsgröße, jeder weitere Angehörige 10 %, jedes Kind der steuerliche Kinderfreibetrag), davon 2 % – 1 %, wenn jemand im Haushalt schwerwiegend chronisch krank ist. Die Tabelle „So wird gerechnet“ zeigt jeden Schritt mit Quelle; die Werte je Jahr (2021–2027) sind hinterlegt.",
         "<b>Eintragen:</b> Unter „Haushalt und Einnahmen“ je Jahr die Bruttoeinnahmen (mehrere Zeilen, die Integration zählt zusammen), Partner, Kinder, weitere Angehörige und „chronisch krank“. Ein Jahr ohne eigene Angaben übernimmt den Haushalt vom nächsten eingetragenen Jahr und die Einnahmen vom Vorjahr – als Schätzung gekennzeichnet; Speichern macht daraus eigene Angaben.",
@@ -3437,8 +3438,8 @@ class PebsKKLeistungenKarte extends HTMLElement {
     if (!j) return `<div class="leer">Noch keine Zuzahlungen bekannt.</div>`;
     const chips = `<div class="personen-wahl">${jahre.map((x) => `<button class="pchip ${x.jahr === j.jahr ? "an" : ""}" data-aktion="zz-jahr" data-jahr="${x.jahr}" title="${esc(this._zzStatusText(x))}"><i style="background:${this._zzFarbe(x)}"></i>${x.jahr}${x.verjaehrt ? " · verjährt" : ""}</button>`).join("")}</div>`;
     const haushalt = this._person !== "alle" ? `<div class="hinweis">Die Belastungsgrenze gilt für den ganzen Haushalt – dieser Reiter zeigt immer alle Personen.</div>` : "";
-    return chips + haushalt + this._zzKopf(j) + `<div class="kacheln">${this._zzKacheln(j)}</div>`
-      + this._zzRechnung(j) + this._zzAufteilung(j) + this._zzListe(j) + this._zzHaushaltForm(j) + this._zzBelegForm(j) + this._zzWissen(j);
+    return chips + haushalt + this._zzErklaert() + this._zzKopf(j) + `<div class="kacheln">${this._zzKacheln(j)}</div>`
+      + this._zzRechnung(j) + this._zzAufteilung(j) + this._zzListe(j) + this._zzHaushaltForm(j) + this._zzBelegForm(j);
   }
 
   _zzKopf(j) {
@@ -3630,17 +3631,39 @@ class PebsKKLeistungenKarte extends HTMLElement {
       </form></details>`;
   }
 
-  _zzWissen(j) {
-    const r26 = (this._zz?.regeln || {}).bis_2026 || {};
-    const r27 = (this._zz?.regeln || {}).ab_2027 || {};
-    const zaehlt = `<div class="hinweis-box info"><ha-icon icon="mdi:scale-balance"></ha-icon><div><b>Was zählt – und was nicht</b>
-      <p>Angerechnet werden die gesetzlichen Zuzahlungen aller im Haushalt: Arznei- und Verbandmittel, Heilmittel (z. B. Physiotherapie), Hilfsmittel, Krankenhaus und Reha, Fahrkosten, häusliche Krankenpflege und Haushaltshilfe. Nicht angerechnet: Eigenanteile beim Zahnersatz, Mehrkosten über dem Festbetrag, rezeptfreie oder privat bezahlte Mittel und Leistungen.</p>${this._quelle("zz_anrechenbar")}</div></div>`;
-    const antrag = `<div class="hinweis-box info"><ha-icon icon="mdi:file-document-edit-outline"></ha-icon><div><b>Antrag bei der Krankenkasse</b>
-      <p>Mitschicken: Einkommensnachweise aller im Haushalt (z. B. Lohnabrechnungen, Steuer- oder Rentenbescheid), die Quittungen mit Namen – viele Apotheken drucken eine Jahresaufstellung – und für 1 % die Bescheinigung vom Arzt. Ist die Grenze erreicht, erstattet die Kasse den Rest und stellt einen Befreiungsausweis für den Rest des Jahres aus. Für vergangene Jahre geht das bis vier Jahre nach Jahresende (für 2022 bis 31.12.2026) – ein schriftlicher Antrag hemmt die Verjährung.</p>
-      <p>Vorauszahlung: Wer sicher über die Grenze kommt, zahlt sie vorab und ist ab dem ersten Rezept befreit – bei der DAK für das kommende Jahr vom 15.09. bis 31.12.</p>${this._quelle("zz_verbraucher")}${this._quelle("zz_verjaehrung")}${this._quelle("zz_vorauszahlung")}</div></div>`;
-    const neu = Number(j.jahr) >= 2026 ? `<div class="hinweis-box info"><ha-icon icon="mdi:calendar-arrow-right"></ha-icon><div><b>Ab 1. Januar 2027: Zuzahlungen +50 %</b>
-      <p>Je Packung 10 % des Preises, mindestens ${eur(r27.min)} statt ${eur(r26.min)}, höchstens ${eur(r27.max)} statt ${eur(r26.max)}; Krankenhaus ${eur(r27.tag)} statt ${eur(r26.tag)} je Tag; Heilmittel 10 % plus ${eur(r27.verordnung)} statt ${eur(r26.verordnung)} je Verordnung. Die Belastungsgrenze bleibt bei 2 % bzw. 1 %.</p>${this._quelle("zz_regeln_2027")}</div></div>` : "";
-    return `<details class="neu" data-zz="wissen"${this._zzIstOffen("wissen", false) ? " open" : ""}><summary>Gut zu wissen: was zählt, Antrag und Fristen${neu ? ", ab 2027" : ""}</summary>${zaehlt + antrag + neu}</details>`;
+  /* Zugeklappte Erklärung oben im Reiter: wie die Befreiung funktioniert, welche Summen gebildet werden, Freibeträge
+     je Jahr, was die Kasse braucht, Fristen, Vorauszahlung und die Änderungen ab 2027 – jeweils mit Quelle. */
+  _zzErklaert() {
+    const z = this._zz || {};
+    const r26 = (z.regeln || {}).bis_2026 || {};
+    const r27 = (z.regeln || {}).ab_2027 || {};
+    const werte = Object.entries(z.werte || {}).sort(([a], [b]) => Number(b) - Number(a));
+    const vorbehalt = werte.find(([, w]) => w.vorbehalt);
+    const dieses = Number(heuteIso().slice(0, 4));
+    const teil = (titel, html, quellen = []) => `<h4>${titel}</h4>${html}${quellen.map((q) => this._quelle(q)).join("")}`;
+    const inhalt = [
+      teil("Kurz", `<p>Gesetzlich Versicherte zahlen je Kalenderjahr höchstens <b>2 %</b> der Bruttoeinnahmen des Haushalts (nach Freibeträgen) an Zuzahlungen – <b>1 %</b>, wenn mindestens eine Person im Haushalt schwerwiegend chronisch krank ist; das gilt dann für die ganze Familie. Was darüber liegt, erstattet die Krankenkasse auf Antrag, und für den Rest des Jahres gibt es einen Befreiungsausweis.</p>`, ["zuzahlung", "zz_chroniker"]),
+      teil("Diese Summen werden gebildet", `<ol class="klein-liste">
+          <li><b>Bruttoeinnahmen</b> aller im Haushalt im Kalenderjahr: Gehälter und Renten brutto, Einnahmen aus Vermietung, Zinsen und Kapitalerträge. Kinder-, Pflege- und Wohngeld zählen nicht.</li>
+          <li><b>minus Freibeträge:</b> Ehe- oder Lebenspartner 15 % der Bezugsgröße, jeder weitere Angehörige 10 %, jedes Kind der steuerliche Kinderfreibetrag (Tabelle unten). Kinder zählen bis zum Jahr, in dem sie 18 werden, danach, solange sie familienversichert sind.</li>
+          <li>davon <b>2 % bzw. 1 %</b> = Belastungsgrenze.</li>
+          <li><b>Summe aller gesetzlichen Zuzahlungen</b> aller im Haushalt im selben Jahr.</li>
+          <li>Ist die Summe größer als die Grenze → <b>Antrag</b> stellen.</li></ol>
+        <p>Beispiel der Verbraucherzentrale (2026): 75.000 € brutto, Ehepaar mit 2 Kindern → 75.000 € − 7.119 € − 2 × 9.756 € = 48.369 € → Grenze 967,38 € (bei 1 %: 483,69 €). Mit euren Zahlen rechnet das der Reiter je Jahr unter „So wird gerechnet“.</p>
+        <div class="tab-scroll"><table class="liste"><thead><tr><th>Jahr</th><th class="zahl">Bezugsgröße</th><th class="zahl">Partner (15 %)</th><th class="zahl">weitere (10 %)</th><th class="zahl">je Kind</th></tr></thead><tbody>${werte.map(([jahr, w]) => `<tr><td>${esc(jahr)}${w.vorbehalt ? " *" : ""}</td><td class="zahl">${eur(w.bezugsgroesse)}</td><td class="zahl">${eur(w.partner)}</td><td class="zahl">${eur(w.weitere)}</td><td class="zahl">${eur(w.kind)}</td></tr>`).join("")}</tbody></table></div>
+        ${vorbehalt ? `<div class="klein">* ${esc(vorbehalt[1].vorbehalt)}</div>` : ""}`, ["zz_verbraucher", "zz_freibetraege", "zz_2027", "zz_kind_2027"]),
+      teil("Was zählt – und was nicht", `<p>Angerechnet werden die gesetzlichen Zuzahlungen aller im Haushalt: Arznei- und Verbandmittel, Heilmittel (z. B. Physiotherapie), Hilfsmittel, Krankenhaus und Reha, Fahrkosten, häusliche Krankenpflege und Haushaltshilfe. Nicht angerechnet: Eigenanteile beim Zahnersatz, Mehrkosten über dem Festbetrag, rezeptfreie oder privat bezahlte Mittel und Leistungen.</p>`, ["zz_anrechenbar"]),
+      teil("Was die Krankenkasse braucht", `<ul class="klein-liste">
+          <li>den <b>Antrag</b> auf Befreiung bzw. Erstattung – je Kalenderjahr einen,</li>
+          <li><b>Einkommensnachweise</b> aller im Haushalt (z. B. Lohnabrechnungen, Steuer- oder Rentenbescheid),</li>
+          <li>die <b>Quittungen</b> mit Namen – viele Apotheken drucken eine Jahresaufstellung,</li>
+          <li>für 1 % die <b>Bescheinigung vom Arzt</b> über die schwerwiegende chronische Erkrankung.</li></ul>
+        <p>Kinder unter 18 zahlen keine Zuzahlungen – außer Fahrkosten.</p>`, ["zz_verbraucher"]),
+      teil("Fristen und Vorauszahlung", `<p>Für vergangene Jahre erstattet die Kasse bis vier Jahre nach Jahresende – die Ansprüche aus ${dieses - 4} verjähren am 31.12.${dieses}. Ein schriftlicher Antrag hemmt die Verjährung. Die Kachel „Frist“ zeigt das Datum je Jahr.</p>
+        <p><b>Vorauszahlung:</b> Wer sicher über die Grenze kommt, zahlt sie vorab und ist ab dem ersten Rezept befreit – bei der DAK für das kommende Jahr vom 15.09. bis 31.12. Das lohnt sich nur, wenn die Grenze wirklich erreicht wird; ab September steht dafür hier eine Schätzung fürs kommende Jahr.</p>`, ["zz_verjaehrung", "zz_vorauszahlung"]),
+      teil("Ab 1. Januar 2027: Zuzahlungen +50 %", `<p>Je Packung 10 % des Preises, mindestens ${eur(r27.min)} statt ${eur(r26.min)}, höchstens ${eur(r27.max)} statt ${eur(r26.max)}; Krankenhaus ${eur(r27.tag)} statt ${eur(r26.tag)} je Tag; Heilmittel 10 % plus ${eur(r27.verordnung)} statt ${eur(r26.verordnung)} je Verordnung. Die Belastungsgrenze bleibt bei 2 % bzw. 1 % – sie ist mit höheren Zuzahlungen nur schneller erreicht.</p>`, ["zz_regeln_2027"]),
+    ].join("");
+    return `<details class="neu zz-erklaert" data-zz="erklaert"${this._zzIstOffen("erklaert", false) ? " open" : ""}><summary>Zuzahlungsbefreiung – kurz erklärt (Rechnung, Freibeträge, Antrag, Fristen)</summary><div class="zz-erklaert-text">${inhalt}</div></details>`;
   }
 
   // ------------------------------------------------------------------ Tab: Kommunikation
@@ -3943,6 +3966,8 @@ class PebsKKLeistungenKarte extends HTMLElement {
       .zz-balken i { display: block; height: 100%; border-radius: 6px; min-width: 2px; }
       .zz-balken-text { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; }
       .zz-box { margin: 10px 0; } table.zz-rechnung td { font-size: 13px; } table.zz-rechnung td:first-child { width: 72%; }
+      details.zz-erklaert { border: 1px dashed var(--divider-color, var(--rand)); border-radius: 10px; padding: 6px 10px; margin: 4px 0 10px; }
+      .zz-erklaert-text { font-size: 13px; } .zz-erklaert-text p { margin: 4px 0 8px; } .zz-erklaert-text h4 { margin: 12px 0 2px; }
       .zz-paar { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 6px 10px; }
       .zz-einzug { padding-left: 14px; color: var(--ink2); } .zz-aus { opacity: .62; } .zz-liste { max-height: 560px; overflow: auto; }
       details.pebs-hilfe > summary { cursor: pointer; list-style: none; display: flex; gap: 6px; align-items: center; color: var(--akzent); font-size: 13px; font-weight: 500; margin: 0; }

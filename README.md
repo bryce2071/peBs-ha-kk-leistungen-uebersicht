@@ -59,7 +59,9 @@ Synology Drive (WebDAV), mailbox (IMAP). German user interface. Not medical advi
   2021–2027 und Quelle; Zuzahlungen aus den Kassendaten (Patientenquittung) und aus eigenen Belegen (doppelte zählen
   einmal, Zuzahlung auf Wunsch aus Preis bzw. Tagen ausgerechnet, ab 2027 mit den höheren Beträgen), Aufteilung nach
   Monat, Art und Person, Hochrechnung, Stand des Antrags, Frist (vier Jahre), Schätzung und Vorauszahlung fürs
-  kommende Jahr. Hinweise in der Übersicht, wenn die Grenze erreicht ist oder eine Frist abläuft.
+  kommende Jahr. Hinweise in der Übersicht, wenn die Grenze erreicht ist oder eine Frist abläuft. Oben im Reiter
+  zugeklappt „Zuzahlungsbefreiung – kurz erklärt“ (ab 1.10.1): Rechnung, Freibeträge je Jahr, was zählt, was die
+  Kasse braucht, Fristen, Vorauszahlung und die Änderungen ab 2027.
 - **Kommunikation mit der Kasse:** Mails von und an die Kasse, Nachrichten im Online-Postfach, Schreiben aus
   Paperless und eigene Einträge (z. B. Telefonate) mit Datum, Richtung, Weg und **Grund** – mit Filtern.
 - **Mehrere Personen:** automatisch über die Versichertennummer getrennt; weitere Personen lassen sich anlegen,
