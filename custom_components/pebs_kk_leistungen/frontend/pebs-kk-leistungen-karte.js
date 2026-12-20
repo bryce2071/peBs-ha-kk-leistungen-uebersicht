@@ -5,7 +5,7 @@
  * Tooltip und Tabellenansicht zu jedem Diagramm.
  * Optionen: tab (Start-Reiter), person (Schlüssel oder person.xyz), titel.
  */
-const VERSION = "1.13.0";
+const VERSION = "1.14.0";
 const DOMAIN = "pebs_kk_leistungen";
 const HERKUNFT = "peBs Krankenkassenleistungen";
 const STATUS_SENSOR = "sensor.pebs_kk_status";
@@ -65,6 +65,36 @@ const tageBis = (iso) => Math.round((new Date(String(iso).slice(0, 10)) - new Da
 const norm = (s) => String(s ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 const mz = (n, eins, viele) => `${fmtZahl(n, 0)} ${Number(n) === 1 ? eins : viele}`;
 const tage = (n) => mz(n, "Tag", "Tage");
+// ab 1.14.0: Hinweise abhaken – dieselben Zustände wie „Zu tun“ im peBs Assistenten (gleiche Schlüssel und Texte).
+// Abgeschlossen sind erledigt und die drei ohne Tun (nichts zu tun, nein – mache ich nicht, ignoriert); „später“ stellt
+// einen Hinweis bis zu einem Tag zurück.
+const AUFGABE_STATUS = [["offen", "offen"], ["zu_pruefen", "zu prüfen"], ["zu_klaeren", "zu klären"], ["wartet", "wartet auf Antwort"], ["erledigt", "erledigt"], ["hat_sich_erledigt", "nichts zu tun"], ["abgelehnt", "nein – mache ich nicht"], ["ignoriert", "ignoriert"]];
+const STATUS_NAME = { ...Object.fromEntries(AUFGABE_STATUS), spaeter: "später" };
+const STATUS_ABSCHLUSS = ["erledigt", "hat_sich_erledigt", "abgelehnt", "ignoriert"];
+const STATUS_OHNE_TUN = { hat_sich_erledigt: "mdi:minus-circle-outline", abgelehnt: "mdi:close-circle-outline", ignoriert: "mdi:cancel" };
+const tagIso = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const tagPlus = (n) => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + n); return tagIso(d); };
+const monatPlus = (n) => {
+  const d = new Date(); d.setHours(12, 0, 0, 0);
+  const t = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + n);
+  d.setDate(Math.min(t, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
+  return tagIso(d);
+};
+const tagText = (iso) => new Date(`${String(iso).slice(0, 10)}T12:00:00`).toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit" });
+const SPAETER_WAHL = [["Morgen", () => tagPlus(1)], ["In 3 Tagen", () => tagPlus(3)], ["In 1 Woche", () => tagPlus(7)], ["In 2 Wochen", () => tagPlus(14)], ["In 1 Monat", () => monatPlus(1)]];
+// Auswahl an jedem Hinweis: was noch zu tun ist (mit „später …“), darunter die Abschlüsse – wie im Assistenten
+const statusWahl = (st, spaeter = "") => [
+  ["noch zu tun", [...AUFGABE_STATUS.filter(([k]) => !STATUS_ABSCHLUSS.includes(k)), ["spaeter", st === "spaeter" && spaeter ? `später – ab ${datum(spaeter)}` : "später …"]]],
+  ["abschließen", AUFGABE_STATUS.filter(([k]) => STATUS_ABSCHLUSS.includes(k))],
+].map(([titel, liste]) => `<optgroup label="${titel}">${liste.map(([k, n]) => `<option value="${k}" ${k === st ? "selected" : ""}>${n}</option>`).join("")}</optgroup>`).join("");
+// Rechnungen aus „Zu überweisen“ (peBs Assistent), die nach Gesundheit klingen – unter Hinweisen zu Zuzahlungen
+const ZAHLUNG_WOERTER = ["zuzahlung", "eigenanteil", "klinik", "krankenhaus", "reha", "apotheke", "praxis", "arzt", "zahnarzt", "physio", "therap", "labor", "medizin", "sanitat", "orthop", "hilfsmittel", "pflegedienst", "krankenkasse", "krankenversicherung", "krankentransport"];
+// Dokumente unter Hinweisen zeigt die Karte mit pdf.js aus dem peBs Assistenten (frontend/pdfjs, dort gleiche Version);
+// ohne den Assistenten oder bei einem Fehler: „In neuem Fenster öffnen“
+const PDFJS_BASIS = "/pebs_assistent_dateien/pdfjs/";
+const PDFJS_STAND = "6.2.108";
+const DOK_ZOOM = [0.5, 0.75, 1, 1.5, 2, 3];
+const DOK_MERKEN = 4;
 
 // ------------------------------------------------------------------ Position halten (gleich in allen peBs-Karten)
 // Was man antippt, bleibt beim Neuzeichnen der Karte genau an seiner Stelle auf dem Bildschirm – auch wenn sie kurz
@@ -2519,6 +2549,15 @@ class PebsKKLeistungenKarte extends HTMLElement {
     this._d = null;
     this._fehler = null;
     this._breite = 700;
+    // ab 1.14.0: Hinweise abhaken
+    this._hBereich = new Set(); // aufgeklappte Bereiche unter den Hinweisen („spaeter“, „erledigt“)
+    this._hDetails = new Set(); // Hinweise mit aufgeklappten Details (Dokumente, Buchungen, Zahlungen)
+    this._hSpaeter = null; // { id, tag, vorher } – offenes Formular „Wann soll der Hinweis wiederkommen?“
+    this._hZurueck = null; // was „Rückgängig“ in der Meldung zurücksetzt { id, status, spaeter, text }
+    this._hBuch = new Map(); // Hinweis → geladene Buchungen aus peBs Kontoauszüge
+    this._dokAuf = new Set(); // angezeigte Dokumente („<Hinweis>§<Dokument>“)
+    this._doks = new Map(); // gezeichnete Dokumente – bleiben über das Neuzeichnen erhalten
+    this._aenderung = null;
   }
 
   static getStubConfig() { return {}; }
@@ -2585,7 +2624,10 @@ class PebsKKLeistungenKarte extends HTMLElement {
   async _abonnieren() {
     if (this._abo || !this._hass?.connection?.subscribeMessage) return;
     this._abo = this._hass.connection.subscribeMessage((ev) => {
-      if (ev?.zustand === "ok" && ev?.letzter_lauf !== this._stand) { this._stand = ev.letzter_lauf; this._ladenBald(); }
+      if (ev?.zustand !== "ok") return;
+      // ab 1.14.0: Antworten auf Hinweise (auch von einem anderen Gerät oder von Claude) ändern die Daten ohne neuen Lauf
+      const neu = ev.aenderung !== undefined && this._aenderung !== null && ev.aenderung !== this._aenderung;
+      if (ev?.letzter_lauf !== this._stand || neu) { this._stand = ev.letzter_lauf; this._ladenBald(); }
     }, { type: `${DOMAIN}/abonnieren` }).catch(() => null);
   }
 
@@ -2597,6 +2639,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
     this._laedt = true;
     try {
       this._d = await this._hass.callWS({ type: `${DOMAIN}/daten` });
+      this._aenderung = this._d?.aenderung ?? 0; // ab 1.14.0: Stand der Antworten auf Hinweise
       this._fehler = null;
       this._personPruefen();
     } catch (err) {
@@ -2631,13 +2674,23 @@ class PebsKKLeistungenKarte extends HTMLElement {
     }
   }
 
-  _meldung(text) {
+  /* Meldung über dem Inhalt; mit aktion = { aktion, text } ein Knopf darin (z. B. „Rückgängig“) – dann bleibt sie
+     länger stehen. Ab 1.14.0 übersteht sie das Neuzeichnen und bleibt beim Rollen unter der Kopfleiste. */
+  _meldung(text, aktion = null) {
+    this._mInhalt = { text, aktion, bis: Date.now() + (aktion ? 15000 : 7000) };
+    clearTimeout(this._mt);
+    this._mt = setTimeout(() => { this._mInhalt = null; this._meldungZeigen(); }, aktion ? 15000 : 7000);
+    this._meldungZeigen();
+  }
+
+  _meldungZeigen() {
     const m = this.shadowRoot.querySelector(".meldung");
     if (!m) return;
-    m.textContent = text;
+    const i = this._mInhalt;
+    if (!i || Date.now() > i.bis) { m.hidden = true; m.textContent = ""; return; }
+    m.innerHTML = `${esc(i.text)}${i.aktion ? ` <button class="link meldung-knopf" data-aktion="${esc(i.aktion.aktion)}"><ha-icon icon="mdi:undo-variant"></ha-icon>${esc(i.aktion.text)}</button>` : ""}`;
     m.hidden = false;
-    clearTimeout(this._mt);
-    this._mt = setTimeout(() => { m.hidden = true; }, 7000);
+    m.querySelector("[data-aktion]")?.addEventListener("click", (ev) => { ev.stopPropagation(); this._aktion(ev.currentTarget, ev); });
   }
 
   // ------------------------------------------------------------------ Daten der gewählten Person
@@ -2710,6 +2763,8 @@ class PebsKKLeistungenKarte extends HTMLElement {
         <div class="fuss">Sachliche Auswertung der Kassendaten mit Quellen – keine ärztliche Beratung. Diagnosen stammen aus der Abrechnung und können ungenau sein. · v${VERSION}</div>
       </ha-card>`;
     this._verdrahten();
+    this._meldungZeigen();
+    this._dokEinsetzen();
     this._fokusZurueck(fokus);
   }
 
@@ -2733,6 +2788,9 @@ class PebsKKLeistungenKarte extends HTMLElement {
 
   _hilfeAllgemein() {
     return this._hilfe("allgemein", "Wichtig zu wissen", [
+      "<b>Hinweise abhaken (neu in 1.14):</b> Jeder Hinweis hat dieselben Antworten wie „Zu tun“ im peBs Assistenten: links der Kreis zum Abhaken (erledigt), darunter die Auswahl mit „zu prüfen“, „zu klären“, „wartet auf Antwort“, „später …“ (bis zu einem Tag zurückstellen) und den Abschlüssen „erledigt“, „nichts zu tun“, „nein – mache ich nicht“ und „ignoriert“. Nach jeder Änderung steht oben eine Meldung mit <b>Rückgängig</b>. Abgeschlossene Hinweise stehen zugeklappt unter „Erledigt“, zurückgestellte unter „Zurückgestellt“ – ab dem Tag wieder oben, mit „wieder da“. Ändert sich die Sache (neue Leistungsauskunft, ein Krankheitsfall geht über 6 Wochen, ein neues Jahr), kommt ein neuer Hinweis, auch wenn der alte abgehakt ist.",
+      "<b>Claude hakt mit ab (neu in 1.14):</b> Fragst du Claude zu einem offenen Hinweis und schreibst, dass es für dich erledigt oder in Ordnung ist, hakt Claude ihn selbst ab – unter der Antwort steht, was abgehakt wurde, mit „Rückgängig“; der Hinweis trägt dann „erledigt · von Claude“. Hakst du einen Hinweis ab (oder öffnest ihn wieder), schließen Claude-Fragen und Aufgaben aus „Als Aufgabe“ zu diesem Hinweis mit (bzw. sind wieder offen). An den peBs Assistenten geht dafür nur eine Prüfsumme mit dem Stand – keine Namen, Diagnosen, Medikamente oder Daten.",
+      "<b>Details unter Hinweisen (neu in 1.14):</b> Wo es etwas dazu gibt, steht unter dem Hinweis zugeklappt „Details: …“: die Dokumente (Leistungsauskunft zum Datenstand, Krankmeldungen eines langen Krankheitsfalls, Patientenquittungen des Jahres) mit <b>Dokument anzeigen</b> direkt im Hinweis (Seiten, Zoom, „Öffnen“ in neuem Fenster – angezeigt mit dem Programm des peBs Assistenten), Buchungen aus peBs Kontoauszüge (Erstattung oder Krankengeld der Kasse, Vorauszahlung, Zahlungen an Apotheken – mit Link dorthin) und offene Rechnungen aus „Zu überweisen“ im peBs Assistenten, die nach Gesundheit klingen. Die Buchungen holt die Karte erst beim Aufklappen; dabei verlässt nichts Home Assistant.",
       "<b>Dazu in anderen Integrationen (peBs-Verbund, neu in 1.13):</b> Unter jedem Hinweis und jedem Dokument steht zugeklappt, was die anderen peBs-Integrationen dazu wissen – Claude-Fragen und Aufgaben, die über „Claude fragen“ bzw. „Als Aufgabe“ daraus entstanden sind (mit Stand), und bei Dokumenten aus Paperless das Dokument im peBs Assistenten samt dem, was andere Integrationen dazu kennen. Weitergegeben wird dafür nur die Paperless-Kennung – keine Namen, Diagnosen oder Medikamente.",
       "<b>Sachliche Auswertung</b> der Abrechnungsdaten der Krankenkasse – keine ärztliche Beratung. Diagnosen stammen aus der Abrechnung der Praxen und können ungenau sein; maßgeblich sind Arzt, Apotheke und Kasse.",
       `Die Leistungsauskunft gibt es als PDF in der ePA-App der Kasse; sie wird einmal im Jahr aktualisiert und reicht bis zu 10 Jahre zurück. ${this._assistentDa() ? "Über „Hochladen“ (peBs Assistent)" : "Hier"} hochladen, in Paperless oder im Drive-Ordner ablegen oder ans verbundene Postfach schicken – „Aktualisieren“ durchsucht alle Quellen.`,
@@ -2756,9 +2814,12 @@ class PebsKKLeistungenKarte extends HTMLElement {
     const texte = {
       uebersicht: [
         "Kacheln für Leistungen, Arztbesuche, Rezepte, aktuelle Medikamente und Erkrankungen, Zuschuss zum Zahnersatz und den Datenstand.",
-        "<b>Hinweise</b> mit Quelle: wann die nächste Auskunft zu erwarten ist, fehlende Zahnarzt-Kontrolle, Dosisänderungen, bald fällige Rezepte, lange Krankheitsfälle und zu den Zuzahlungen: Belastungsgrenze erreicht, Fristen für zu viel gezahlte Zuzahlungen, Vorauszahlung fürs nächste Jahr – mit Knopf zum Reiter „Zuzahlungen“.",
+        "<b>Hinweise</b> mit Quelle: wann die nächste Auskunft zu erwarten ist, fehlende Zahnarzt-Kontrolle, Dosisänderungen, bald fällige Rezepte, lange Krankheitsfälle und zu den Zuzahlungen: Belastungsgrenze erreicht, Fristen für zu viel gezahlte Zuzahlungen, Vorauszahlung fürs nächste Jahr – mit Knopf zum Reiter „Zuzahlungen“. Die Zahl an der Überschrift zählt die offenen.",
+        "<b>Abhaken (neu in 1.14):</b> Der Kreis links hakt einen Hinweis als erledigt ab (noch einmal tippen öffnet ihn wieder). Die Auswahl darunter hat alle Zustände wie „Zu tun“ im peBs Assistenten – <b>noch zu tun:</b> offen, zu prüfen, zu klären, wartet auf Antwort, später … (Tag wählen: morgen, in 3 Tagen, in 1 Woche, in 2 Wochen, in 1 Monat oder ein eigener Tag); <b>abschließen:</b> erledigt, nichts zu tun, nein – mache ich nicht, ignoriert. Danach steht oben „Rückgängig“.",
+        "<b>Erledigt und Zurückgestellt (neu in 1.14):</b> Abgeschlossene Hinweise stehen zugeklappt unter „Erledigt“ (mit Zustand und Tag), zurückgestellte unter „Zurückgestellt“ (mit „kommt … wieder“ und „jetzt zurückholen“). Beide Balken klappen auf und zu, offen auch mit „… zuklappen“ am Ende; der Zustand lässt sich dort genauso ändern.",
+        "<b>Details (neu in 1.14):</b> Gibt es zu einem Hinweis Dokumente, Buchungen oder offene Zahlungen, steht darunter „Details: …“. Aufgeklappt: Dokumente mit „Dokument anzeigen“ (gleich hier, mit Zoom und weiteren Seiten) und „In neuem Fenster“, Buchungen aus peBs Kontoauszüge mit Summe und Link „In peBs Kontoauszüge ansehen“, offene Rechnungen aus „Zu überweisen“ mit Link dorthin.",
         "Die Suche oben findet Medikament, Diagnose, ICD-Code, Arzt, Datum oder Betreff über alle Reiter.",
-        "Unter jedem Hinweis: <b>Kopieren</b>, <b>Teilen</b>, <b>Als Aufgabe</b> und <b>Claude fragen</b>.",
+        "Unter jedem Hinweis: <b>Kopieren</b>, <b>Teilen</b>, <b>Als Aufgabe</b> und <b>Claude fragen</b> – mit dem Stand des Hinweises. Schreibst du Claude, dass es erledigt ist, hakt Claude den Hinweis ab; hakst du ihn selbst ab, schließen Claude-Fragen und Aufgaben dazu mit.",
       ],
       leistungen: [
         "Alle Zeilen der Auskünfte mit Datum, Bereich, Praxis und Fachrichtung, Diagnosen, Leistungen, Arzneimitteln und Kosten.",
@@ -2867,6 +2928,9 @@ class PebsKKLeistungenKarte extends HTMLElement {
     });
     root.querySelectorAll("form[data-form]").forEach((f) => f.addEventListener("submit", (ev) => { ev.preventDefault(); this._formular(f, ev.submitter); }));
     root.querySelectorAll("details[data-zz]").forEach((d) => d.addEventListener("toggle", () => this._zzOffen.set(d.dataset.zz, d.open)));
+    // ab 1.14.0: Zustand eines Hinweises (wie „Zu tun“ im peBs Assistenten) und eigener Tag für „später“
+    root.querySelectorAll("select.st-wahl[data-hinweis]").forEach((el) => el.addEventListener("change", () => this._hStatusWahl(el)));
+    root.querySelectorAll('input[name="h-spaeter-datum"]').forEach((el) => ["input", "change"].forEach((art) => el.addEventListener(art, () => { if (this._hSpaeter) this._hSpaeter.tag = el.value; })));
     root.querySelectorAll("[data-filter]").forEach((s) => {
       const [gruppe, feld] = s.dataset.filter.split(".");
       const setzen = () => { this[gruppe][feld] = s.type === "checkbox" ? s.checked : s.value; if (gruppe === "_filter" && feld !== "seiten") this._filter.seiten = 1; this._render(); };
@@ -2977,6 +3041,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
   async _aktion(el) {
     const a = el.dataset.aktion;
     const id = el.dataset.id;
+    if (a && a.startsWith("h-")) { await this._hAktion(a, el); return; } // ab 1.14.0: Hinweise abhaken
     if (a === "aktualisieren") {
       // Animierter Knopf: ⟳ dreht sich, bis Ordner, Paperless, Drive und Mails durchsucht sind, danach ✓ bzw. Grund
       return PebsAktualisieren.anbinden(this.shadowRoot).aktualisieren(el, async () => {
@@ -3429,10 +3494,9 @@ class PebsKKLeistungenKarte extends HTMLElement {
       zahn.termine ? this._kachel("Zuschuss Zahnersatz", `${zahn.prozent_2026} %`, `ab 2027: ${zahn.prozent_2027} % · letzte Kontrolle ${datum(zahn.letzte_kontrolle)}`, "mdi:tooth-outline", gehe("zahn")) : "",
       this._kachel("Datenstand", datum(k.datenstand), k.datenstand ? "Leistungsauskunft der Kasse" : "noch keine Auskunft", "mdi:calendar-sync", gehe("dokumente")),
     ].join("");
-    const hinweise = (a.hinweise || []).map((h) => this._hinweis(h)).join("");
     return `<div class="kacheln">${kacheln}</div>
       ${this._personenUebersicht()}
-      ${hinweise ? `<h3>Hinweise</h3>${hinweise}` : ""}
+      ${this._hinweiseHtml(a.hinweise || [])}
       <div class="raster">
         <section class="box">${this._letztesRezept()}</section>
         <section class="box">${this._naechsteRezepte()}</section>
@@ -3443,11 +3507,386 @@ class PebsKKLeistungenKarte extends HTMLElement {
       ${this._karte("Leistungen je Jahr", this._diagrammJahre(), "nach Bereich – Zahl der Abrechnungszeilen")}`;
   }
 
+  // ------------------------------------------------------------------ Hinweise abhaken (ab 1.14.0)
+  // Wie „Zu tun“ im peBs Assistenten: links der Kreis zum Abhaken, unten die Auswahl mit allen Zuständen (noch zu tun:
+  // offen, zu prüfen, zu klären, wartet auf Antwort, später … – abschließen: erledigt, nichts zu tun, nein – mache ich
+  // nicht, ignoriert). Nach jeder Änderung eine Meldung mit „Rückgängig“. Abgeschlossene stehen zugeklappt unter
+  // „Erledigt“, zurückgestellte unter „Zurückgestellt“ (ab dem Tag wieder oben, mit „wieder da“). Darunter, wo es etwas
+  // gibt: Details mit Dokumenten (gleich hier anzeigen), Buchungen aus peBs Kontoauszüge und offenen Zahlungen aus
+  // „Zu überweisen“ im peBs Assistenten.
+
+  _hStand(h) { return h?.antwort || { status: "offen", offen: true, zu: false }; }
+
+  _hinweiseHtml(liste) {
+    if (!liste.length) return "";
+    const offen = liste.filter((h) => this._hStand(h).offen);
+    const zurueck = liste.filter((h) => this._hStand(h).status === "spaeter");
+    const zu = liste.filter((h) => this._hStand(h).zu);
+    return `<h3 class="h-ueberschrift" data-anker="hinweise">Hinweise${offen.length ? ` <span class="zahl">${offen.length}</span>` : ""}</h3>
+      ${offen.map((h) => this._hinweis(h)).join("") || `<div class="leer klein">Alle Hinweise sind abgehakt 👍</div>`}
+      ${this._hBereichHtml("spaeter", "Zurückgestellt", zurueck, "mdi:alarm-snooze")}
+      ${this._hBereichHtml("erledigt", "Erledigt", zu, "mdi:check-all")}`;
+  }
+
+  // Zugeklappter Bereich als Balken – offen mit „… zuklappen“ auch am Ende (wie im peBs Assistenten)
+  _hBereichHtml(key, titel, liste, icon) {
+    if (!liste.length) return "";
+    const auf = this._hBereich.has(key);
+    const oben = `<button class="aufklapp bereich grau" data-aktion="h-bereich" data-wert="${key}" data-anker="h-bereich:${key}"><ha-icon icon="${icon}"></ha-icon><span class="ek-text">${titel} <span class="zahl">${liste.length}</span></span><span class="ek-schalter">${auf ? "zuklappen" : "aufklappen"}<ha-icon icon="mdi:chevron-${auf ? "up" : "down"}"></ha-icon></span></button>`;
+    if (!auf) return oben;
+    return `${oben}${liste.map((h) => this._hinweis(h)).join("")}<button class="aufklapp fuss-knopf grau" data-aktion="h-bereich" data-wert="${key}"><span>„${titel}“ zuklappen</span><ha-icon icon="mdi:chevron-up"></ha-icon></button>`;
+  }
+
   _hinweis(h) {
     const art = { info: "info", pruefen: "pruefen", warnung: "warnung" }[h.art] || "info";
-    const wg = PebsWeitergeben.knoepfe(this, { id: `hinweis:${h.id || h.titel}`, titel: h.titel, text: h.text || "", dom: ".hinweis-box", quelle: HERKUNFT, tags: ["Gesundheit"] });
-    const zu = h.tab ? `<button class="link" data-aktion="gehe" data-tab="${esc(h.tab)}"${h.jahr ? ` data-jahr="${esc(h.jahr)}"` : ""}><ha-icon icon="mdi:arrow-right"></ha-icon> Reiter „${esc((TABS.find((x) => x[0] === h.tab) || [])[1] || h.tab)}“ öffnen</button>` : "";
-    return `<div class="hinweis-box ${art}"><ha-icon icon="${esc(h.icon || "mdi:information-outline")}"></ha-icon><div><b>${esc(h.titel)}</b><p>${esc(h.text)}</p>${zu}${h.quelle ? this._quelle(h.quelle) : ""}${wg}${this._verbundHtml(`hinweis:${h.id || h.titel}`)}</div></div>`;
+    const hid = h.id || h.titel;
+    const s = this._hStand(h);
+    const st = s.status || "offen";
+    const zu = !!s.zu;
+    const ohneTun = zu ? STATUS_OHNE_TUN[st] || "" : "";
+    const q = h.quelle ? this._q(h.quelle) : null;
+    const zustand = st !== "offen" ? `Stand: ${STATUS_NAME[st] || st}${s.spaeter ? ` – kommt am ${datum(s.spaeter)} wieder` : ""}` : "";
+    // Offene Hinweise darf Claude abhaken, wenn du in der Rückfrage sagst, dass es für dich erledigt ist
+    const erledigen = zu ? null : { domain: DOMAIN, ziel: `hinweis:${hid}`, was: `Hinweis „${h.titel}“` };
+    const wg = PebsWeitergeben.knoepfe(this, { id: `hinweis:${hid}`, titel: h.titel, text: PebsWeitergeben.text(h.text, q ? `Quelle: ${q.titel}${q.url ? ` – ${q.url}` : ""}` : "", zustand), quelle: HERKUNFT, tags: ["Gesundheit"], erledigen });
+    const zuTab = h.tab ? `<button class="link" data-aktion="gehe" data-tab="${esc(h.tab)}"${h.jahr ? ` data-jahr="${esc(h.jahr)}"` : ""}><ha-icon icon="mdi:arrow-right"></ha-icon> Reiter „${esc((TABS.find((x) => x[0] === h.tab) || [])[1] || h.tab)}“ öffnen</button>` : "";
+    const haken = `<button class="haken ${zu ? "an" : ""} ${ohneTun ? "ohne-tun" : ""}" data-aktion="h-haken" data-id="${esc(hid)}" data-wert="${zu ? "offen" : "erledigt"}" data-vorher="${esc(st)}" data-spaeter="${esc(s.spaeter || "")}" title="${zu ? `wieder öffnen (${esc(STATUS_NAME[st] || st)})` : "erledigt"}"><ha-icon icon="${zu ? ohneTun || "mdi:checkbox-marked-circle" : "mdi:checkbox-blank-circle-outline"}"></ha-icon></button>`;
+    const chips = [
+      s.wieder ? `<span class="chip wieder" title="War bis ${esc(datum(s.wieder))} zurückgestellt"><ha-icon icon="mdi:alarm"></ha-icon>wieder da</span>` : "",
+      st === "spaeter" ? `<span class="chip spaeter" title="Zurückgestellt – bis dahin unter „Zurückgestellt“"><ha-icon icon="mdi:alarm-snooze"></ha-icon>kommt ${esc(tagText(s.spaeter))} wieder</span><button class="link klein-link" data-aktion="h-zurueckholen" data-id="${esc(hid)}" data-spaeter="${esc(s.spaeter)}">jetzt zurückholen</button>` : "",
+      zu ? `<span class="chip ${st === "erledigt" ? "gut" : ""}"${s.notiz ? ` title="${esc(s.notiz)}"` : ""}>${esc(STATUS_NAME[st] || st)}${s.zeit ? ` ${esc(datum(s.zeit))}` : ""}${s.von === "claude" ? " · von Claude" : ""}</span>` : "",
+      `<select class="st-wahl st-${esc(st)}" data-hinweis="${esc(hid)}" data-vorher="${esc(st)}" data-spaeter="${esc(s.spaeter || "")}" title="Zustand ändern">${statusWahl(st, s.spaeter)}</select>`,
+    ].join("");
+    return `<div class="hinweis-box ${art}${zu ? " zu" : ""}${ohneTun ? " ohne-tun" : ""}${st === "spaeter" ? " zurueck" : ""}" data-anker="hinweis:${esc(hid)}">${haken}
+      <div class="h-inhalt"><div class="h-titel"><ha-icon icon="${esc(h.icon || "mdi:information-outline")}"></ha-icon><b>${esc(h.titel)}</b></div>
+        <p>${esc(h.text)}</p>${zuTab}${q ? this._quelle(h.quelle) : ""}
+        ${this._hDetailsHtml(h, hid)}
+        <div class="chips h-chips">${chips}</div>
+        ${this._hSpaeter?.id === hid ? this._hSpaeterHtml(hid) : ""}
+        ${wg}${this._verbundHtml(`hinweis:${hid}`)}</div></div>`;
+  }
+
+  /* Wann soll der Hinweis wiederkommen? Ein Tipp auf einen Tag stellt ihn zurück, ein eigener Tag mit „Übernehmen“. */
+  _hSpaeterHtml(hid) {
+    const knopf = ([text, tag]) => { const t = tag(); return `<button class="knopf klein" data-aktion="h-spaeter-setzen" data-id="${esc(hid)}" data-wert="${t}">${text} <small>${esc(tagText(t))}</small></button>`; };
+    return `<div class="spaeter-form" data-anker="h-spaeter:${esc(hid)}">
+      <div class="klein"><ha-icon icon="mdi:alarm-snooze"></ha-icon>Wann soll der Hinweis wiederkommen? Bis dahin steht er zugeklappt unter „Zurückgestellt“, ab dem Tag wieder oben – mit „wieder da“.</div>
+      <div class="knoepfe">${SPAETER_WAHL.map(knopf).join("")}</div>
+      <div class="sf-zeile"><input type="date" name="h-spaeter-datum" min="${tagPlus(1)}" max="${tagPlus(730)}" value="${esc(this._hSpaeter?.tag || "")}" aria-label="Eigener Tag">
+        <button class="knopf klein" data-aktion="h-spaeter-datum" data-id="${esc(hid)}">Übernehmen</button>
+        <button class="knopf klein flach" data-aktion="h-spaeter-abbrechen">Abbrechen</button></div>
+    </div>`;
+  }
+
+  /* Details unter einem Hinweis: zugeklappt eine Kurzzeile, aufgeklappt Dokumente (gleich hier anzeigen), Buchungen
+     (erst beim Aufklappen aus peBs Kontoauszüge geholt) und offene Zahlungen aus „Zu überweisen“. */
+  _hDetailsHtml(h, hid) {
+    const doks = h.dokumente || [];
+    const buch = h.buchungen && h.buchungen.filter ? h.buchungen : null;
+    const zahl = h.zahlungen ? this._hZahlungen() : [];
+    if (!doks.length && !buch && !zahl.length) return "";
+    const auf = this._hDetails.has(hid);
+    const geladen = buch ? this._hBuch.get(hid) : null;
+    const kurz = [
+      doks.length ? mz(doks.length, "Dokument", "Dokumente") : "",
+      buch ? (geladen && !geladen.laedt && !geladen.fehler ? mz(geladen.anzahl || 0, "Buchung", "Buchungen") : "Buchungen") : "",
+      zahl.length ? mz(zahl.length, "offene Zahlung", "offene Zahlungen") : "",
+    ].filter(Boolean).join(" · ");
+    const inhalt = auf ? `<div class="h-dinhalt">${this._hDokHtml(hid, doks)}${buch ? this._hBuchHtml(hid, buch) : ""}${zahl.length ? this._hZahlHtml(zahl) : ""}</div>` : "";
+    return `<div class="h-details${auf ? " auf" : ""}"><div class="h-dkopf" data-aktion="h-details" data-id="${esc(hid)}" tabindex="0" title="${auf ? "Zuklappen" : "Alles dazu zeigen"}"><ha-icon icon="mdi:chevron-${auf ? "up" : "down"}"></ha-icon><span><b>Details:</b> ${esc(kurz)}</span></div>${inhalt}</div>`;
+  }
+
+  _hDokHtml(hid, doks) {
+    if (!doks.length) return "";
+    return `<div class="h-teil"><div class="h-teil-kopf"><ha-icon icon="mdi:file-document-multiple-outline"></ha-icon>Dokumente</div>${doks.map((d) => {
+      const k = `${hid}§${d.key}`;
+      const auf = !!d.ansicht && this._dokAuf.has(k);
+      const zeigen = d.ansicht ? `<button class="link" data-aktion="h-dok" data-key="${esc(k)}"><ha-icon icon="${auf ? "mdi:chevron-up" : "mdi:file-eye-outline"}"></ha-icon>${auf ? "Dokument ausblenden" : "Dokument anzeigen"}</button><button class="link" data-aktion="h-dok-neu" data-ansicht="${esc(d.ansicht)}"><ha-icon icon="mdi:open-in-new"></ha-icon>In neuem Fenster</button>` : "";
+      const paperless = d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener"><ha-icon icon="mdi:open-in-new"></ha-icon>in Paperless</a>` : "";
+      return `<div class="h-dok" data-anker="h-dok:${esc(k)}"><div><b>${esc(d.titel)}</b>${d.art_name ? ` · ${esc(d.art_name)}` : ""}${d.datum ? ` · ${esc(datum(d.datum))}` : ""} <span class="klein">(${esc(QUELLE_NAME[d.quelle] || d.quelle || "")})</span></div>
+        <div class="links">${zeigen}${paperless}</div>${auf ? `<div class="kk-dok" data-kk-dok="${esc(d.ansicht)}" data-kk-dok-key="${esc(k)}"></div>` : ""}</div>`;
+    }).join("")}</div>`;
+  }
+
+  _hBuchHtml(hid, b) {
+    const kopf = `<div class="h-teil-kopf"><ha-icon icon="mdi:bank-outline"></ha-icon>${esc(b.titel || "Buchungen")}</div>`;
+    if (!this._hass?.services?.pebs_kontoauszuege?.buchungen) return `<div class="h-teil">${kopf}<div class="klein">Dafür braucht es peBs Kontoauszüge.</div></div>`;
+    let st = this._hBuch.get(hid);
+    if (!st) { this._hBuchLaden(hid, b.filter); st = this._hBuch.get(hid); }
+    let liste;
+    if (!st || st.laedt) liste = `<div class="klein">Buchungen werden geladen …</div>`;
+    else if (st.fehler) liste = `<div class="klein warn">${esc(st.fehler)}</div>`;
+    else {
+      liste = (st.liste || []).map((x) => {
+        const name = x.name_eigen || x.empfaenger || x.gegenpartei || "";
+        return `<div class="h-buchung"><div><b>${esc(datum(x.datum))}</b> · ${esc(x.konto || "")} · <b class="${x.betrag < 0 ? "minus" : "plus"}">${esc(eur(x.betrag))}</b>${name ? ` · ${esc(name)}` : ""}</div>${x.zweck ? `<div class="h-text">${esc(x.zweck)}</div>` : ""}</div>`;
+      }).join("") || `<div class="klein">Keine passenden Buchungen gefunden.</div>`;
+      if ((st.anzahl || 0) > (st.liste || []).length) liste += `<div class="klein">… und ${st.anzahl - st.liste.length} weitere.</div>`;
+      if (st.anzahl && (st.summe_ein || st.summe_aus)) liste += `<div class="klein">Zusammen: ${st.summe_ein ? `${esc(eur(st.summe_ein))} Eingang` : ""}${st.summe_ein && st.summe_aus ? " · " : ""}${st.summe_aus ? `${esc(eur(st.summe_aus))} Ausgang` : ""}</div>`;
+    }
+    const ort = this._d?.einstellungen?.orte?.kontoauszuege;
+    const link = ort && b.filter?.suche ? `<button class="link" data-aktion="h-ort" data-pfad="${esc(ort)}" data-suche="${esc(b.filter.suche)}"><ha-icon icon="mdi:arrow-right"></ha-icon>In peBs Kontoauszüge ansehen</button>` : "";
+    return `<div class="h-teil">${kopf}${liste}${link}</div>`;
+  }
+
+  async _hBuchLaden(hid, filter) {
+    this._hBuch.set(hid, { laedt: true });
+    let st;
+    try {
+      const r = await this._hass.callWS({ type: "call_service", domain: "pebs_kontoauszuege", service: "buchungen", service_data: { ...filter, sortierung: "datum_ab", pro_seite: 8 }, return_response: true });
+      const a = r?.response || {};
+      st = { liste: a.buchungen || [], anzahl: a.anzahl || 0, summe_ein: a.summe_ein || 0, summe_aus: a.summe_aus || 0, zeit: Date.now() };
+    } catch (err) {
+      st = { fehler: `Buchungen nicht abrufbar: ${err?.message || err}`, zeit: Date.now() };
+    }
+    this._hBuch.set(hid, st);
+    this._render();
+  }
+
+  /* Offene Zahlungen aus „Zu überweisen“ (Sensor des peBs Assistenten, höchstens 15), die nach Gesundheit klingen. */
+  _hZahlungen() {
+    const zustaende = this._hass?.states || {};
+    const e = zustaende["sensor.pebs_assistent_zu_ueberweisen"] || zustaende["sensor.pebs_assistent_zu_uberweisen"]
+      || Object.values(zustaende).find((x) => String(x?.entity_id || "").startsWith("sensor.pebs_assistent_zu_") && Array.isArray(x?.attributes?.liste));
+    const liste = e?.attributes?.liste;
+    if (!Array.isArray(liste) || !liste.length) return [];
+    const kasse = norm(this._d?.kasse || "").split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+    const woerter = [...ZAHLUNG_WOERTER, ...kasse];
+    return liste.filter((z) => { const t = norm(`${z.titel || ""} ${z.empfaenger || ""}`); return woerter.some((w) => t.includes(w)); });
+  }
+
+  _hZahlHtml(liste) {
+    const ort = this._d?.einstellungen?.orte?.zahlungen;
+    return `<div class="h-teil"><div class="h-teil-kopf"><ha-icon icon="mdi:bank-transfer-out"></ha-icon>Noch zu überweisen (peBs Assistent)</div>
+      ${liste.map((z) => `<div class="h-zahlung"><b>${esc(z.titel || "Rechnung")}</b>${z.empfaenger ? ` · ${esc(z.empfaenger)}` : ""}${z.rest || z.betrag ? ` · <b>${esc(eur(z.rest || z.betrag))}</b>` : ""}${z.faellig ? ` · fällig ${esc(datum(z.faellig))}` : ""}${z.stand === "ueberfaellig" ? ` <span class="chip warn">überfällig</span>` : ""}</div>`).join("")}
+      <div class="klein">Rechnungen aus „Zu überweisen“, die nach Gesundheit klingen (Klinik, Praxis, Apotheke, Zuzahlung, Krankenkasse …). Als bezahlt markieren geht dort.</div>
+      ${ort ? `<button class="link" data-aktion="h-ort" data-pfad="${esc(ort)}"><ha-icon icon="mdi:arrow-right"></ha-icon>„Zu überweisen“ öffnen</button>` : ""}</div>`;
+  }
+
+  async _hAntwort(id, status, spaeter = "", zurueck = null) {
+    const r = await this._dienst("hinweis_antwort", { id, status, ...(spaeter ? { spaeter } : {}) });
+    if (!r) return;
+    if (r.ok === false) { this._meldung(r.fehler || "Nicht gespeichert."); return; }
+    this._hSpaeter = null;
+    const v = zurueck || r.vorher || { status: "offen", spaeter: "" };
+    this._hZurueck = { id, status: v.status === "spaeter" && v.spaeter ? "spaeter" : v.status || "offen", spaeter: v.status === "spaeter" ? v.spaeter || "" : "" };
+    this._hZurueck.text = this._hZurueck.status === "spaeter" ? `Wieder zurückgestellt – kommt ${tagText(this._hZurueck.spaeter)} wieder.` : `Wieder „${STATUS_NAME[this._hZurueck.status] || this._hZurueck.status}“.`;
+    this._meldung(r.text || "Gespeichert.", { aktion: "h-zurueck", text: "Rückgängig" });
+  }
+
+  async _hStatusWahl(el) {
+    const id = el.dataset.hinweis;
+    const vorher = el.dataset.vorher || "offen";
+    const neu = el.value;
+    el.blur();
+    const zurueck = { status: vorher, spaeter: el.dataset.spaeter || "" };
+    if (neu === "spaeter") { // erst den Tag wählen – ein Tipp darauf stellt zurück
+      el.value = vorher;
+      this._hSpaeter = { id, tag: "", vorher: zurueck };
+      this._render();
+      PebsPosition.zeigen(this.shadowRoot.querySelector(`[data-anker="h-spaeter:${CSS.escape(id)}"]`), { ganz: true });
+      return;
+    }
+    if (neu === vorher) return;
+    await this._hAntwort(id, neu, "", zurueck);
+  }
+
+  async _hAktion(a, el) {
+    const id = el.dataset.id;
+    if (a === "h-haken") { await this._hAntwort(id, el.dataset.wert, "", { status: el.dataset.vorher || "offen", spaeter: el.dataset.spaeter || "" }); return; }
+    if (a === "h-zurueckholen") { await this._hAntwort(id, "offen", "", { status: "spaeter", spaeter: el.dataset.spaeter || "" }); return; }
+    if (a === "h-spaeter-setzen") { await this._hAntwort(id, "spaeter", el.dataset.wert, this._hSpaeter?.vorher); return; }
+    if (a === "h-spaeter-datum") {
+      const tag = this.shadowRoot.querySelector('input[name="h-spaeter-datum"]')?.value || this._hSpaeter?.tag || "";
+      if (!tag || tag < tagPlus(1)) { this._meldung("Bitte einen Tag ab morgen wählen."); return; }
+      await this._hAntwort(id, "spaeter", tag, this._hSpaeter?.vorher);
+      return;
+    }
+    if (a === "h-spaeter-abbrechen") { this._hSpaeter = null; this._render(); return; }
+    if (a === "h-zurueck") {
+      const z = this._hZurueck;
+      if (!z) return;
+      this._hZurueck = null;
+      const r = await this._dienst("hinweis_antwort", { id: z.id, status: z.status, ...(z.status === "spaeter" ? { spaeter: z.spaeter } : {}) });
+      if (r) this._meldung(r.ok === false ? r.fehler || "Nicht zurückgesetzt." : z.text);
+      return;
+    }
+    if (a === "h-bereich") {
+      const k = el.dataset.wert;
+      if (this._hBereich.has(k)) this._hBereich.delete(k); else this._hBereich.add(k);
+      this._render();
+      PebsPosition.zeigen(this.shadowRoot.querySelector(`[data-anker="h-bereich:${CSS.escape(k)}"]`));
+      return;
+    }
+    if (a === "h-details") {
+      if (this._hDetails.has(id)) this._hDetails.delete(id);
+      else { this._hDetails.add(id); this._hBuch.delete(id); } // Buchungen beim Aufklappen neu holen
+      this._render();
+      return;
+    }
+    if (a === "h-dok") {
+      const k = el.dataset.key;
+      if (this._dokAuf.has(k)) this._dokAuf.delete(k); else this._dokAuf.add(k);
+      this._render();
+      const platz = this.shadowRoot.querySelector(`[data-anker="h-dok:${CSS.escape(k)}"]`);
+      if (platz && this._dokAuf.has(k)) PebsPosition.zeigen(platz);
+      return;
+    }
+    if (a === "h-dok-neu") { await this._dokFenster(el.dataset.ansicht); return; }
+    if (a === "h-ort") {
+      const pfad = el.dataset.pfad || "";
+      if (!pfad.startsWith("/")) return;
+      const suche = el.dataset.suche || "";
+      PebsWeitergeben.navigieren(suche ? `${pfad}?${new URLSearchParams({ pebs_suche: suche, pebs_t: String(Date.now()) }).toString()}` : pfad);
+    }
+  }
+
+  // ------------------------------------------------------------------ Dokumente anzeigen (pdf.js aus dem peBs Assistenten)
+
+  async _dokFenster(ansicht) {
+    try {
+      const r = await this._hass.callWS({ type: "auth/sign_path", path: `/api/${DOMAIN}/dokument/${encodeURIComponent(ansicht)}`, expires: 300 });
+      window.open(r.path, "_blank", "noopener");
+    } catch (err) { this._meldung(`Öffnen nicht möglich: ${err?.message || err}`); }
+  }
+
+  /* Nach jedem Zeichnen: angezeigte Dokumente an ihren Platz (gezeichnete Seiten bleiben erhalten), neue laden. */
+  _dokEinsetzen() {
+    const plaetze = [...(this.shadowRoot?.querySelectorAll("[data-kk-dok]") || [])];
+    for (const platz of plaetze) {
+      const key = platz.dataset.kkDokKey;
+      let c = this._doks.get(key);
+      if (!c) {
+        c = this._dokNeu(platz.dataset.kkDok, key);
+        this._doks.set(key, c);
+        this._dokLaden(c, platz);
+      }
+      c.zeit = Date.now();
+      if (c.el.parentNode !== platz) platz.appendChild(c.el);
+      if (c.pdf && Math.abs((platz.clientWidth || 0) - (c.breite || 0)) > 24) this._pdfZeichnen(c);
+    }
+    if (this._doks.size > DOK_MERKEN) {
+      const sichtbar = new Set(plaetze.map((x) => x.dataset.kkDokKey));
+      const alt = [...this._doks.entries()].filter(([k]) => !sichtbar.has(k)).sort((a, b) => a[1].zeit - b[1].zeit);
+      for (const [k, c] of alt.slice(0, this._doks.size - DOK_MERKEN)) { this._dokWeg(c); this._doks.delete(k); }
+    }
+  }
+
+  _dokNeu(ansicht, key) {
+    const el = document.createElement("div");
+    el.className = "kk-dok-inhalt";
+    el.innerHTML = `<div class="klein"><ha-icon icon="mdi:timer-sand"></ha-icon> Wird geladen …</div>`;
+    el.addEventListener("click", (ev) => {
+      const k = ev.target.closest?.("[data-dok-aktion]");
+      if (!k) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      this._dokAktion(key, k.dataset.dokAktion);
+    });
+    return { ansicht, key, el, zeit: Date.now(), zoom: 1, bis: 3, seiten: 0, pdf: null, bild: "", aufgaben: [] };
+  }
+
+  _dokWeg(c) {
+    for (const t of c.aufgaben || []) { try { t.cancel(); } catch (_e) { /* schon fertig */ } }
+    if (c.pdf) { try { c.pdf.destroy(); } catch (_e) { /* egal */ } }
+    if (c.bild) URL.revokeObjectURL(c.bild);
+    c.pdf = null;
+    c.el.remove();
+  }
+
+  async _pdfLib() {
+    if (!PebsKKLeistungenKarte._pdfjs) {
+      PebsKKLeistungenKarte._pdfjs = import(`${PDFJS_BASIS}pdf.min.js?v=${PDFJS_STAND}`).then((m) => {
+        m.GlobalWorkerOptions.workerSrc = `${PDFJS_BASIS}pdf.worker.min.js?v=${PDFJS_STAND}`;
+        return m;
+      }).catch((err) => { PebsKKLeistungenKarte._pdfjs = null; throw err; });
+    }
+    return PebsKKLeistungenKarte._pdfjs;
+  }
+
+  _dokLeiste(c) {
+    const zoom = !!(c.pdf || c.bild);
+    return `<div class="knoepfe kk-dok-leiste">${zoom ? `<button class="knopf klein flach" data-dok-aktion="kleiner" title="Kleiner" ${c.zoom <= DOK_ZOOM[0] ? "disabled" : ""}><ha-icon icon="mdi:magnify-minus-outline"></ha-icon></button><span class="klein">${Math.round(c.zoom * 100)} %</span><button class="knopf klein flach" data-dok-aktion="groesser" title="Größer" ${c.zoom >= DOK_ZOOM[DOK_ZOOM.length - 1] ? "disabled" : ""}><ha-icon icon="mdi:magnify-plus-outline"></ha-icon></button>` : ""}
+      ${c.pdf && c.seiten > 1 ? `<span class="klein">${Math.min(c.bis, c.seiten)} von ${c.seiten} Seiten</span>` : ""}
+      <button class="knopf klein flach" data-dok-aktion="oeffnen" title="In neuem Fenster öffnen"><ha-icon icon="mdi:open-in-new"></ha-icon>Öffnen</button></div>`;
+  }
+
+  async _dokLaden(c) {
+    try {
+      const s = await this._hass.callWS({ type: "auth/sign_path", path: `/api/${DOMAIN}/dokument/${encodeURIComponent(c.ansicht)}`, expires: 120 });
+      const antwort = await fetch(s.path);
+      if (!antwort.ok) throw new Error((await antwort.text().catch(() => "")).slice(0, 200) || `Fehler ${antwort.status}`);
+      const typ = (antwort.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+      const daten = new Uint8Array(await antwort.arrayBuffer());
+      if (/^image\/(png|jpe?g|gif|webp)$/.test(typ)) {
+        c.bild = URL.createObjectURL(new Blob([daten], { type: typ }));
+        c.el.innerHTML = `${this._dokLeiste(c)}<div class="kk-dok-seiten"><img class="kk-dok-bild" src="${c.bild}" alt="Dokument" style="width:${Math.round(c.zoom * 100)}%"></div>`;
+        return;
+      }
+      if (typ === "text/plain") {
+        c.el.innerHTML = `${this._dokLeiste(c)}<pre class="kk-dok-text">${esc(new TextDecoder().decode(daten))}</pre>`;
+        return;
+      }
+      const lib = await this._pdfLib();
+      c.pdf = await lib.getDocument({ data: daten, wasmUrl: `${PDFJS_BASIS}wasm/`, useSystemFonts: true, enableXfa: false }).promise;
+      c.seiten = c.pdf.numPages;
+      await this._pdfZeichnen(c);
+    } catch (err) {
+      const pw = err?.name === "PasswordException";
+      c.el.innerHTML = `<div class="hinweis">${pw ? "Das PDF ist mit einem Passwort geschützt – im neuen Fenster fragt der Browser danach." : `Das Dokument lässt sich hier nicht zeigen${this._hass?.services?.pebs_assistent ? "" : " (dafür braucht es den peBs Assistenten)"}: ${esc(err?.message || err)}`} <button class="link" data-dok-aktion="oeffnen"><ha-icon icon="mdi:open-in-new"></ha-icon>In neuem Fenster öffnen</button></div>`;
+    }
+  }
+
+  /* Seiten auf Canvas zeichnen: so breit wie der Platz (mal Zoom), scharf für die Pixeldichte des Geräts. */
+  async _pdfZeichnen(c) {
+    if (!c.pdf) return;
+    for (const t of c.aufgaben) { try { t.cancel(); } catch (_e) { /* egal */ } }
+    c.aufgaben = [];
+    const lauf = (c.lauf || 0) + 1;
+    c.lauf = lauf;
+    c.breite = Math.max(240, Math.floor(c.el.parentNode?.clientWidth || 600));
+    const bis = Math.min(c.bis, c.seiten);
+    c.el.innerHTML = `${this._dokLeiste(c)}<div class="kk-dok-seiten"></div>${c.seiten > bis ? `<div class="knoepfe"><button class="knopf klein flach" data-dok-aktion="mehr"><ha-icon icon="mdi:chevron-down"></ha-icon>Weitere Seiten (${c.seiten - bis})</button></div>` : ""}`;
+    const seiten = c.el.querySelector(".kk-dok-seiten");
+    const innen = Math.max(200, (seiten.clientWidth || c.breite - 14) - 2);
+    const dichte = Math.min(window.devicePixelRatio || 1, 3);
+    for (let nr = 1; nr <= bis; nr += 1) {
+      if (c.lauf !== lauf || !c.pdf) return;
+      try {
+        const seite = await c.pdf.getPage(nr);
+        const v1 = seite.getViewport({ scale: 1 });
+        const css = innen * c.zoom;
+        const viewport = seite.getViewport({ scale: (css / v1.width) * dichte });
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.floor(viewport.width);
+        canvas.height = Math.floor(viewport.height);
+        canvas.style.width = `${Math.floor(css)}px`;
+        canvas.className = "kk-dok-seite";
+        seiten.appendChild(canvas);
+        const aufgabe = seite.render({ canvas, viewport });
+        c.aufgaben.push(aufgabe);
+        await aufgabe.promise;
+      } catch (err) {
+        if (err?.name === "RenderingCancelledException") return;
+        seiten.insertAdjacentHTML("beforeend", `<div class="klein warn">Seite ${nr} lässt sich nicht zeichnen: ${esc(err?.message || err)}</div>`);
+      }
+    }
+  }
+
+  async _dokAktion(key, aktion) {
+    const c = this._doks.get(key);
+    if (!c) return;
+    if (aktion === "oeffnen") { await this._dokFenster(c.ansicht); return; }
+    if (aktion === "mehr") { c.bis = c.seiten; this._pdfZeichnen(c); return; }
+    const i = DOK_ZOOM.indexOf(c.zoom);
+    if (aktion === "groesser" && i < DOK_ZOOM.length - 1) c.zoom = DOK_ZOOM[i + 1];
+    else if (aktion === "kleiner" && i > 0) c.zoom = DOK_ZOOM[i - 1];
+    else return;
+    if (c.pdf) { this._pdfZeichnen(c); return; }
+    const img = c.el.querySelector(".kk-dok-bild");
+    if (img) img.style.width = `${Math.round(c.zoom * 100)}%`;
+    const leiste = c.el.querySelector(".kk-dok-leiste");
+    if (leiste) leiste.outerHTML = this._dokLeiste(c);
   }
 
   // ab 1.13.0 (peBs-Verbund): „Dazu in anderen Integrationen“ – Claude-Fragen und Aufgaben aus „Weitergeben“ (gleicher
@@ -4496,7 +4935,10 @@ class PebsKKLeistungenKarte extends HTMLElement {
       .tab.an { background: color-mix(in srgb, var(--akzent) 14%, transparent); color: var(--akzent); font-weight: 600; }
       .tab ha-icon { --mdc-icon-size: 18px; }
       .inhalt { padding-top: 8px; }
-      .meldung { background: color-mix(in srgb, var(--akzent) 12%, transparent); padding: 6px 10px; border-radius: 8px; margin-top: 8px; font-size: 13px; }
+      .meldung { background: color-mix(in srgb, var(--akzent) 14%, var(--card-background-color, var(--ha-card-background, #fff))); padding: 6px 10px; border-radius: 8px; margin-top: 8px; font-size: 13px;
+        position: sticky; top: calc(var(--header-height, 56px) + var(--safe-area-inset-top, 0px) + 6px); z-index: 5; box-shadow: 0 2px 8px rgba(0,0,0,.14); }
+      .meldung-knopf { font-size: 13px; font-weight: 600; margin-left: 6px; text-decoration: underline; text-underline-offset: 2px; vertical-align: baseline; }
+      .meldung-knopf ha-icon { --mdc-icon-size: 15px; vertical-align: -2px; margin-right: 2px; }
       .fuss { color: var(--ink2); font-size: 11px; padding-top: 12px; text-align: center; }
       h3 { font-size: 15px; margin: 18px 0 6px; } h4 { font-size: 13px; margin: 12px 0 4px; }
       .leer { padding: 24px; text-align: center; color: var(--ink2); } .leer.klein { padding: 8px; font-size: 13px; } .leer ha-icon { --mdc-icon-size: 32px; }
@@ -4532,6 +4974,60 @@ class PebsKKLeistungenKarte extends HTMLElement {
       .hinweis-box.pruefen { border-left-color: ${STATUS.ernst}; } .hinweis-box.warnung { border-left-color: ${STATUS.kritisch}; } .hinweis-box.info { border-left-color: var(--akzent); }
       .hinweis-box > ha-icon { color: var(--ink2); --mdc-icon-size: 20px; flex: none; margin-top: 2px; }
       .hinweis-box p { margin: 3px 0; font-size: 13px; }
+      /* ab 1.14.0: Hinweise abhaken – wie „Zu tun“ im peBs Assistenten */
+      h3.h-ueberschrift { display: flex; align-items: center; gap: 8px; }
+      .zahl { background: var(--akzent); color: var(--text-primary-color, #fff); border-radius: 10px; font-size: 11px; padding: 0 6px; font-weight: 600; flex: none; }
+      .hinweis-box > .haken { flex: none; align-self: flex-start; border: 0; background: none; cursor: pointer; padding: 0; margin-top: 1px; color: var(--ink2); }
+      .haken ha-icon { --mdc-icon-size: 24px; } .haken.an { color: ${STATUS.gut}; } .haken.an.ohne-tun { color: var(--ink2); }
+      .h-inhalt { flex: 1; min-width: 0; }
+      .h-titel { display: flex; gap: 6px; align-items: center; } .h-titel ha-icon { --mdc-icon-size: 16px; color: var(--ink2); flex: none; }
+      .hinweis-box.zu .h-titel b { color: var(--ink2); } .hinweis-box.zu p { color: var(--ink2); }
+      .hinweis-box.zu:not(.ohne-tun) .h-titel b { text-decoration: line-through; } .hinweis-box.ohne-tun .h-titel b { font-style: italic; }
+      .hinweis-box.zu, .hinweis-box.zurueck { border-left-color: var(--basis); } .hinweis-box.zurueck { border-left-style: dashed; }
+      .h-chips { align-items: center; margin: 6px 0 2px; }
+      .chip.gut { color: var(--gut); border-color: color-mix(in srgb, ${STATUS.gut} 50%, transparent); }
+      .chip.spaeter { color: var(--akzent); border-color: color-mix(in srgb, var(--akzent) 50%, transparent); }
+      .chip.wieder { background: var(--akzent); color: var(--text-primary-color, #fff); border-color: var(--akzent); font-weight: 600; }
+      .chip.warn { color: ${STATUS.kritisch}; border-color: color-mix(in srgb, ${STATUS.kritisch} 50%, transparent); }
+      .klein-link { font-size: 11px; }
+      .st-wahl { border: 1px solid var(--rand); border-radius: 10px; background: transparent; color: var(--ink2); font: inherit; font-size: 11px; padding: 0 4px; height: 20px; cursor: pointer; }
+      .st-wahl option, .st-wahl optgroup { color: initial; }
+      .st-wahl.st-zu_pruefen { color: ${dunkel ? "#f5c542" : "#8a6100"}; border-color: color-mix(in srgb, ${STATUS.warnung} 60%, transparent); font-weight: 600; }
+      .st-wahl.st-zu_klaeren { color: ${dunkel ? "#f2a66f" : "#a6501d"}; border-color: color-mix(in srgb, ${STATUS.ernst} 60%, transparent); font-weight: 600; }
+      .st-wahl.st-wartet, .st-wahl.st-spaeter { color: var(--akzent); border-color: color-mix(in srgb, var(--akzent) 60%, transparent); font-weight: 600; }
+      .st-wahl.st-erledigt { color: var(--gut); }
+      .st-wahl.st-hat_sich_erledigt, .st-wahl.st-abgelehnt, .st-wahl.st-ignoriert { color: var(--ink2); font-style: italic; }
+      .spaeter-form { display: grid; gap: 6px; margin: 4px 0 8px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--akzent) 45%, transparent); border-radius: 10px; }
+      .spaeter-form > .klein ha-icon { --mdc-icon-size: 16px; margin-right: 4px; vertical-align: -3px; }
+      .spaeter-form .knopf small { color: inherit; opacity: .85; font-weight: 400; margin-left: 2px; }
+      .sf-zeile { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; } .sf-zeile input { width: auto; min-width: 150px; }
+      .h-details { margin: 6px 0 2px; border: 1px solid var(--rand); border-radius: 8px; }
+      .h-dkopf { display: flex; gap: 4px; align-items: flex-start; padding: 4px 8px; font-size: 12px; color: var(--akzent); cursor: pointer; }
+      .h-dkopf ha-icon { --mdc-icon-size: 16px; flex: none; } .h-dkopf b { font-weight: 600; }
+      .h-dinhalt { padding: 2px 10px 8px; border-top: 1px solid var(--rand); }
+      .h-teil { margin-top: 8px; font-size: 13px; } .h-teil > .klein { margin: 2px 0; }
+      .h-teil-kopf { display: flex; gap: 5px; align-items: center; font-weight: 600; font-size: 12px; color: var(--ink2); margin-bottom: 2px; }
+      .h-teil-kopf ha-icon { --mdc-icon-size: 15px; }
+      .h-dok, .h-buchung, .h-zahlung { padding: 4px 0; border-bottom: 1px solid var(--rand); }
+      .h-dok .links { margin: 2px 0 0; }
+      .h-text { font-size: 12px; color: var(--ink2); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+      b.minus { color: ${STATUS.kritisch}; } b.plus { color: var(--gut); }
+      .kk-dok { margin: 6px 0 4px; min-height: 40px; }
+      .kk-dok-inhalt { border: 1px solid var(--rand); border-radius: 10px; padding: 6px; background: var(--flaeche); }
+      .kk-dok-leiste { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 0 0 6px; } .kk-dok-leiste ha-icon { --mdc-icon-size: 16px; }
+      .kk-dok-seiten { overflow: auto; max-height: 75vh; -webkit-overflow-scrolling: touch; }
+      .kk-dok-seite { display: block; margin: 0 0 6px; box-shadow: 0 0 0 1px var(--rand); background: #fff; }
+      .kk-dok-bild { display: block; max-width: none; height: auto; }
+      .kk-dok-text { white-space: pre-wrap; font-size: 12px; max-height: 60vh; overflow: auto; margin: 0; }
+      .aufklapp { border: 0; font: inherit; cursor: pointer; display: flex; align-items: center; }
+      .aufklapp.bereich { width: 100%; box-sizing: border-box; margin: 12px 0 6px; padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, var(--akzent) ${dunkel ? 17 : 10}%, transparent); color: var(--ink); font-size: 13px; font-weight: 700; gap: 6px; text-align: left; }
+      .aufklapp.bereich ha-icon { --mdc-icon-size: 16px; color: var(--akzent); flex: none; }
+      .aufklapp.bereich.grau { background: color-mix(in srgb, var(--ink) ${dunkel ? 10 : 6}%, transparent); color: var(--ink2); } .aufklapp.bereich.grau ha-icon { color: var(--ink2); }
+      .aufklapp .ek-text { min-width: 0; display: inline-flex; align-items: center; gap: 6px; }
+      .aufklapp .ek-schalter { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 2px; font-size: 12px; font-weight: 600; color: var(--akzent); white-space: nowrap; }
+      .aufklapp .ek-schalter ha-icon { --mdc-icon-size: 18px; color: var(--akzent); }
+      .aufklapp.fuss-knopf { width: 100%; box-sizing: border-box; justify-content: flex-end; gap: 2px; margin: 8px 0 14px; padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, var(--ink) ${dunkel ? 10 : 6}%, transparent); color: var(--ink2); font-size: 12px; font-weight: 600; text-align: right; }
+      .aufklapp.fuss-knopf ha-icon { --mdc-icon-size: 18px; color: var(--ink2); flex: none; }
       .quellen { font-size: 11px; color: var(--ink2); margin: 3px 0; }
       .diagramm { display: block; max-width: 100%; overflow: visible; }
       .diagramm text { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }

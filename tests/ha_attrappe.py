@@ -153,8 +153,19 @@ class _Zustaende:
 
 
 class _Dienste:
+    """Dienste anderer Integrationen: in ``da`` eintragen ((domain, dienst) → Antwort), Aufrufe stehen in ``aufrufe``."""
+
+    def __init__(self) -> None:
+        self.da: dict[tuple[str, str], Any] = {}
+        self.aufrufe: list[tuple[str, str, dict[str, Any]]] = []
+
     def has_service(self, domain: str, service: str) -> bool:
-        return False
+        return (domain, service) in self.da
+
+    async def async_call(self, domain: str, service: str, daten: dict[str, Any] | None = None, blocking: bool = False,
+                         return_response: bool = False, **_k: Any) -> Any:
+        self.aufrufe.append((domain, service, dict(daten or {})))
+        return self.da.get((domain, service))
 
 
 class _Eintraege:
@@ -182,7 +193,17 @@ class FalschesHass:
         self.services = _Dienste()
         self.config_entries = _Eintraege()
         self.data: dict[str, Any] = {}
+        self.aufgaben: list[Any] = []
 
     async def async_add_executor_job(self, funktion: Any, *args: Any) -> Any:
         await asyncio.sleep(0)
         return funktion(*args)
+
+    def async_create_task(self, coro: Any, *_a: Any, **_k: Any) -> Any:
+        t = asyncio.ensure_future(coro)
+        self.aufgaben.append(t)
+        return t
+
+    async def aufgaben_abwarten(self) -> None:
+        while self.aufgaben:
+            await self.aufgaben.pop(0)

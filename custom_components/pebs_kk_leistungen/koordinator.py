@@ -8,6 +8,7 @@ import datetime as dt
 import logging
 import os
 import re
+import time
 import uuid
 from typing import Any
 
@@ -24,11 +25,13 @@ from . import (
     ablageorte,
     auswertung,
     erkennen,
+    hinweise,
     kalender,
     kommunikation,
     leistungsauskunft,
     medikationsliste,
     nachschlagen,
+    orte,
     quellen,
     wissen,
     zuzahlung,
@@ -77,7 +80,11 @@ LEER: dict[str, Any] = {
     "drive_gefunden": {},
     "ki": {},
     "zuzahlung": {"jahre": {}, "belege": {}},  # Zuzahlungsbefreiung: Eingaben je Jahr und eigene Belege
+    "antworten": {},  # ab 1.14.0: Hinweis-Kennung → Antwort (Zustand wie „Zu tun“ im peBs Assistenten)
 }
+VERBUND_ZENTRALE = ("pebs_assistent", "verbund_status")
+ORTE_S = 15 * 60  # Fundstellen der Karten anderer peBs-Integrationen (Links unter Hinweisen) so lange merken
+ANSEHEN = ("datei", "paperless", "drive")  # Dokumente aus diesen Quellen zeigt die Karte (Dienst Dokument ansehen)
 _UNWICHTIG = ("irrelevant", "fehler")
 
 
@@ -102,6 +109,9 @@ class KKLeistungen:
         self._holen_sperre = asyncio.Lock()  # Paperless, Synology Drive, Mails (kann dauern)
         self._ordner_sperre = asyncio.Lock()  # hochgeladene Dateien
         self._abmelden: list[Any] = []
+        self.aenderung = 0  # ab 1.14.0: zählt Antworten auf Hinweise (die Karten laden dann neu, ohne neuen Lauf)
+        self._orte: dict[str, str] = {}
+        self._orte_zeit: float = 0.0
 
     # ------------------------------------------------------------------ Grundlagen
 
@@ -530,7 +540,9 @@ class KKLeistungen:
                 "bereiche": (d.get("statistik") or {}).get("bereiche") or {}, "weg": (d.get("statistik") or {}).get("weg"),
                 "unsicher": (d.get("statistik") or {}).get("unsicher") or 0, "hinweise": d.get("hinweise") or [],
                 "url": d.get("url"), "ausgeblendet": aus, "gelesen": d.get("gelesen"),
-                "manuell_zugeordnet": k in self.daten["eingaben"]["dokument_person"]})
+                "manuell_zugeordnet": k in self.daten["eingaben"]["dokument_person"],
+                # ab 1.14.0: zum Ansehen in der Karte (/api/pebs_kk_leistungen/dokument/<ansicht>)
+                "ansicht": dok_kennung(k) if d.get("quelle") in ANSEHEN else ""})
             if aus:
                 continue
             for z in d.get("zeilen") or []:
@@ -583,7 +595,171 @@ class KKLeistungen:
         alle = ausw["personen"].get(auswertung.ALLE)
         if alle is not None and zz["hinweise"]:  # Hinweise zur Belastungsgrenze gelten für den ganzen Haushalt
             alle["hinweise"] = [h for h in alle.get("hinweise") or [] if h.get("quelle") != "zuzahlung"] + zz["hinweise"]
+        orte_gefunden = await self._orte_holen()
         self.ergebnis = {**self._karten_daten(ausw, personen, komm, dokumente_liste), "zuzahlung": zz}
+        self.ergebnis["einstellungen"]["orte"] = orte_gefunden
+        self._hinweise_fertig(dokumente_liste)
+
+    # ------------------------------------------------------------------ Hinweise abhaken (ab 1.14.0)
+
+    def _hinweise_fertig(self, dokumente: list[dict[str, Any]]) -> None:
+        """Details (Dokumente, Buchungen, Zahlungen) und Antworten an alle Hinweise des neuen Ergebnisses hängen."""
+        kasse = (self.kassen_muster or [""])[0]
+        heute = self.heute()
+        for person, a in (self.ergebnis.get("auswertung") or {}).items():
+            if isinstance(a, dict):
+                hinweise.ergaenzen(a.get("hinweise") or [], person, dokumente, kasse, heute)
+        hinweise.ergaenzen((self.ergebnis.get("zuzahlung") or {}).get("hinweise") or [], auswertung.ALLE, dokumente,
+                           kasse, heute)
+        self._antworten_anwenden()
+        self.ergebnis["aenderung"] = self.aenderung
+
+    def _antworten_anwenden(self) -> None:
+        heute = self.heute()
+        self.ergebnis["hinweise_offen"] = hinweise.anwenden(self.ergebnis, self.daten["antworten"], heute)
+        hinweise.aufraeumen(self.daten["antworten"], heute)
+
+    async def _orte_holen(self) -> dict[str, str]:
+        if not self._orte_zeit or time.monotonic() - self._orte_zeit >= ORTE_S:
+            self._orte = await orte.finden(self.hass)
+            self._orte_zeit = time.monotonic()
+        return dict(self._orte)
+
+    async def _antworten_uebernehmen(self) -> None:
+        """Antworten übernehmen, ohne neu auszuwerten: Sie ändern nur, ob ein Hinweis offen ist – danach speichern und
+        die Karten benachrichtigen (sie laden neu, weil ``aenderung`` mitkommt)."""
+        async with self._rechnen_sperre:  # läuft gerade eine Auswertung, erst danach (sie las die alten Antworten)
+            if self.ergebnis.get("auswertung"):
+                self._antworten_anwenden()
+            self.aenderung += 1
+            self.ergebnis["aenderung"] = self.aenderung
+        await self.async_speichern()
+        async_dispatcher_send(self.hass, SIGNAL_NEU)
+
+    def _zeit(self) -> str:
+        return dt_util.now().isoformat(timespec="seconds")
+
+    async def async_hinweis_antwort(self, hid: str, status: str, spaeter: str | None = None) -> dict[str, Any]:
+        """Dienst ``hinweis_antwort``: Zustand eines Hinweises setzen (wie „Zu tun“ im peBs Assistenten); „offen“
+        nimmt die Antwort zurück. Antwort {ok, id, status, spaeter, text, vorher} – vorher für „Rückgängig“."""
+        hid = str(hid or "").strip()
+        h = hinweise.finden(self.ergebnis, hid)
+        if h is None:
+            return {"ok": False, "fehler": "Diesen Hinweis gibt es nicht mehr – die Karte lädt neu."}
+        heute = self.heute()
+        alt = copy.deepcopy(self.daten["antworten"].get(hid))
+        try:
+            neu = hinweise.antwort_neu(status, spaeter, heute, self._zeit())
+        except ValueError as err:
+            return {"ok": False, "fehler": str(err)}
+        if neu is None:
+            self.daten["antworten"].pop(hid, None)
+        else:
+            self.daten["antworten"][hid] = {**neu, "gesehen": heute}
+        await self._antworten_uebernehmen()
+        self._verbund_melden_spaeter(hid, alt)
+        st = hinweise.stand(self.daten["antworten"].get(hid), heute)
+        vor = hinweise.stand(alt, heute)
+        text = (f"Zurückgestellt – kommt am {st['spaeter'][8:10]}.{st['spaeter'][5:7]}.{st['spaeter'][:4]} wieder."
+                if st["status"] == "spaeter" else
+                f"Abgeschlossen: „{hinweise.STATUS_TEXT[st['status']]}“." if st["zu"] else
+                f"Zustand: „{hinweise.STATUS_TEXT[st['status']]}“.")
+        return {"ok": True, "id": hid, "status": st["status"], "spaeter": st.get("spaeter", ""), "text": text,
+                "vorher": {"status": vor["status"], "spaeter": vor.get("spaeter", "")}}
+
+    async def async_eintrag_erledigt(self, ziel: str, auftrag: str = "", grund: str = "", antwort: str = "",
+                                     rueckgaengig: bool = False, ziele: list[str] | None = None) -> dict[str, Any]:
+        """Für den peBs Assistenten (Dienst ``eintrag_erledigt``, ab 1.14.0): Claude hakt einen Hinweis ab, weil du in
+        der Rückfrage („Claude fragen“) gesagt hast, dass es für dich erledigt ist. rueckgaengig: die damals abgehakten
+        (ziele) wieder öffnen – nur, solange sie noch so stehen, wie Claude sie abgehakt hat.
+        Antwort {ok, text, ziele}."""
+        if not str(ziel or "").startswith("hinweis:"):
+            return {"ok": False, "text": f"Diesen Eintrag gibt es in {NAME} nicht zum Abhaken.", "ziele": []}
+        hid = ziel.split(":", 1)[1]
+        heute = self.heute()
+        antworten = self.daten["antworten"]
+        h = hinweise.finden(self.ergebnis, hid)
+        titel = (h or {}).get("titel") or "Hinweis"
+        if rueckgaengig:
+            ids = [z.split(":", 1)[1] for z in (ziele or [ziel]) if str(z).startswith("hinweis:")]
+            offen = [i for i in ids if (antworten.get(i) or {}).get("von") == "claude"
+                     and (not auftrag or antworten[i].get("auftrag") == auftrag)]
+            if not offen:
+                return {"ok": False, "ziele": [], "text": f"„{titel}“ wurde inzwischen von Hand geändert – nichts "
+                                                          "zurückgenommen."}
+            alt = {i: copy.deepcopy(antworten.get(i)) for i in offen}
+            for i in offen:
+                antworten.pop(i, None)
+            await self._antworten_uebernehmen()
+            for i in offen:
+                self._verbund_melden_spaeter(i, alt[i])
+            return {"ok": True, "ziele": [f"hinweis:{i}" for i in offen],
+                    "text": f"Hinweis „{titel}“ steht wieder offen."}
+        if h is None:
+            return {"ok": False, "ziele": [], "text": "Den Hinweis gibt es nicht mehr (etwa nach einer neuen "
+                                                      "Leistungsauskunft)."}
+        st = hinweise.stand(antworten.get(hid), heute)
+        if st["zu"]:
+            return {"ok": True, "ziele": [],
+                    "text": f"Hinweis „{titel}“ war schon „{hinweise.STATUS_TEXT[st['status']]}“."}
+        alt = copy.deepcopy(antworten.get(hid))
+        notiz = (f"Von Claude abgehakt – deine Antwort: {grund}" if grund else "Von Claude abgehakt")[:300]
+        antworten[hid] = {"status": "erledigt", "zeit": self._zeit(), "von": "claude", "auftrag": str(auftrag)[:40],
+                          "notiz": notiz, "gesehen": heute}
+        await self._antworten_uebernehmen()
+        self._verbund_melden_spaeter(hid, alt)
+        return {"ok": True, "ziele": [ziel], "text": f"Hinweis „{titel}“ als erledigt markiert."}
+
+    def _verbund_melden_spaeter(self, hid: str, alt: dict[str, Any] | None) -> None:
+        """Hat sich der Stand für den peBs-Verbund geändert (offen, erledigt, ignoriert, später), im Hintergrund an die
+        Zentrale melden – die schließt Claude-Fragen und Aufgaben, die aus dem Hinweis entstanden sind."""
+        heute = self.heute()
+        jetzt = hinweise.verbund_status(self.daten["antworten"].get(hid), heute)
+        if jetzt == hinweise.verbund_status(alt, heute):
+            return
+        domain, dienst = VERBUND_ZENTRALE
+        if not self.hass.services.has_service(domain, dienst):
+            return
+        self.hass.async_create_task(self._verbund_melden(hid, jetzt))
+
+    async def _verbund_melden(self, hid: str, stand: str) -> None:
+        """Gesundheitsdaten bleiben hier: an die Zentrale gehen nur eine Prüfsumme als Kennung, ein neutraler Titel und
+        der Schlüssel aus „Weitergeben“ (selbst eine Prüfsumme) – keine Bezüge."""
+        domain, dienst = VERBUND_ZENTRALE
+        try:
+            await self.hass.services.async_call(domain, dienst, {
+                "herkunft": DOMAIN, "id": hinweise.zentrale_id(hid), "status": stand, "titel": hinweise.ZENTRALE_TITEL,
+                "schluessel": wg_schluessel(NAME, f"hinweis:{hid}"), "bezuege": []}, blocking=True)
+        except Exception as err:  # noqa: BLE001 – die Zentrale darf hier nichts kaputt machen
+            _LOGGER.debug("peBs-Verbund: Melden an die Zentrale fehlgeschlagen: %s", err)
+
+    async def async_dokument(self, kennung: str) -> tuple[bytes, str, str] | None:
+        """Inhalt eines Dokuments zum Ansehen in der Karte (ab 1.14.0) – nur Dokumente, die die Integration kennt;
+        aus Paperless und Synology Drive über deren Integrationen geholt. Antwort (Daten, Inhaltstyp, Name)."""
+        key = next((k for k, d in self.daten["dokumente"].items() if d.get("art") not in _UNWICHTIG
+                    and d.get("quelle") in ANSEHEN and dok_kennung(k) == kennung), None)
+        if not key:
+            return None
+        d = self.daten["dokumente"][key]
+        daten: bytes | None = None
+        if key.startswith("datei:"):
+            pfad = self.datei_pfad(key[6:])
+            if pfad and await self.hass.async_add_executor_job(os.path.isfile, pfad):
+                daten = await self.hass.async_add_executor_job(quellen.datei_lesen, pfad)
+        elif key.startswith("paperless:"):
+            zugang = quellen.paperless_zugang(self.hass, self.opt.get(CONF_PAPERLESS))
+            if zugang:
+                nr = int(key.split(":", 1)[1])
+                daten = await quellen.paperless_pdf(self.hass, zugang, nr) or \
+                    await quellen.paperless_pdf(self.hass, zugang, nr, original=False)
+        elif key.startswith("drive:"):
+            zugang = quellen.webdav_zugang(self.hass, self.opt.get(CONF_WEBDAV))
+            if zugang:
+                daten = await quellen.webdav_laden(self.hass, zugang, key[6:])
+        if not daten:
+            return None
+        name = os.path.basename(str((d.get("meta") or {}).get("pfad") or d.get("titel") or key.split(":")[-1]))
+        return daten, inhaltstyp(daten, name), name
 
     def _karten_daten(self, ausw: dict[str, Any], personen: dict[str, dict[str, Any]], komm: list[dict[str, Any]],
                       dokumente: list[dict[str, Any]]) -> dict[str, Any]:
@@ -886,6 +1062,8 @@ class KKLeistungen:
                 "ignoriert": sum(1 for d in self.daten["dokumente"].values() if d.get("art") == "irrelevant"),
                 "nicht_lesbar": sum(1 for d in self.daten["dokumente"].values() if d.get("art") == "fehler"),
                 "personen": len(self._personen()), "krankmeldungen_eigen": len(self.daten["krankmeldungen"]),
+                "antworten": _zaehlen(a.get("status") if not a.get("spaeter") else "spaeter"
+                                      for a in self.daten["antworten"].values()),
                 "krankmeldungen": self._km_zaehlwerte(),
                 "kommunikation": len(self.daten["kommunikation"]),
                 "zuzahlung": self._zz_zaehlwerte(),
@@ -961,3 +1139,42 @@ def _veraltet(zeit: str | None, jetzt: dt.datetime, tage: int) -> bool:
         return (jetzt - dt.datetime.fromisoformat(zeit or "")).days >= tage
     except (TypeError, ValueError):
         return True
+
+
+def dok_kennung(key: str) -> str:
+    """Kennung eines Dokuments für die Ansicht in der Karte (ohne Pfad oder Nummer in der Adresse)."""
+    return hinweise.kennung("dok", key) + hinweise.kennung("ansicht", key)[:6]
+
+
+def inhaltstyp(daten: bytes, name: str) -> str:
+    if daten[:5] == b"%PDF-" or b"%PDF" in daten[:1024]:
+        return "application/pdf"
+    if daten[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if daten[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    return "text/plain; charset=utf-8" if name.lower().endswith(".txt") else "application/octet-stream"
+
+
+def wg_schluessel(quelle: str, eintrag_id: str) -> str:
+    """Schlüssel eines Eintrags wie PebsWeitergeben.schluessel in der Karte (FNV-1a über UTF-16, Basis 36) – daran
+    hängen Claude-Fragen und Aufgaben („Als Aufgabe“) eines Hinweises."""
+    h = 0x811C9DC5
+    roh = f"{quelle}|{eintrag_id}".encode("utf-16-le")
+    for i in range(0, len(roh), 2):
+        h ^= roh[i] | (roh[i + 1] << 8)
+        h = (h * 0x01000193) & 0xFFFFFFFF
+    ziffern = "0123456789abcdefghijklmnopqrstuvwxyz"
+    aus = ""
+    while True:
+        h, r = divmod(h, 36)
+        aus = ziffern[r] + aus
+        if not h:
+            return f"w{aus}"
+
+
+def _zaehlen(werte: Any) -> dict[str, int]:
+    aus: dict[str, int] = {}
+    for w in werte:
+        aus[str(w)] = aus.get(str(w), 0) + 1
+    return aus

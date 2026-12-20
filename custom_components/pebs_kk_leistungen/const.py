@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "pebs_kk_leistungen"
 NAME = "peBs Krankenkassenleistungen"
-VERSION = "1.13.0"
+VERSION = "1.14.0"
 REPO = "https://github.com/bryce2071/peBs-ha-kk-leistungen-uebersicht"
 
 # Karte (wird von der Integration ausgeliefert und auf allen Dashboards geladen)
@@ -13,6 +13,7 @@ KARTE_DATEI = "pebs-kk-leistungen-karte.js"
 KARTE_URL = f"{STATIC_URL}/{KARTE_DATEI}?v={VERSION}"
 HOCHLADEN_URL = "/api/pebs_kk_leistungen/hochladen"
 DATEI_URL = "/api/pebs_kk_leistungen/datei"
+DOKUMENT_URL = "/api/pebs_kk_leistungen/dokument"  # ab 1.14.0: Dokumente ansehen (Hinweise)
 WS_DATEN = f"{DOMAIN}/daten"
 WS_ABO = f"{DOMAIN}/abonnieren"
 
@@ -85,6 +86,10 @@ DIENST_AN_PAPERLESS = "an_paperless_senden"
 DIENST_ZZ_JAHR = "zuzahlung_jahr_speichern"
 DIENST_ZZ_BELEG = "zuzahlung_beleg_speichern"
 DIENST_ZZ_BELEG_LOESCHEN = "zuzahlung_beleg_loeschen"
+# ab 1.14.0: Hinweise abhaken (Zustände wie „Zu tun“ im peBs Assistenten); eintrag_erledigt ruft der peBs Assistent
+# auf, wenn Claude einen Hinweis laut Rückfrage abhakt
+DIENST_HINWEIS_ANTWORT = "hinweis_antwort"
+DIENST_EINTRAG_ERLEDIGT = "eintrag_erledigt"
 
 # Paperless, WebDAV, IMAP
 PAPERLESS_DOMAIN = "paperless_ngx"

@@ -199,6 +199,19 @@
         "haushaltshilfe": "Haushaltshilfe",
         "sonstige": "Sonstige"
       }
+    },
+    "hinweis_status": {
+      "options": {
+        "offen": "offen",
+        "zu_pruefen": "zu prüfen",
+        "zu_klaeren": "zu klären",
+        "wartet": "wartet auf Antwort",
+        "spaeter": "später",
+        "erledigt": "erledigt",
+        "hat_sich_erledigt": "nichts zu tun",
+        "abgelehnt": "nein – mache ich nicht",
+        "ignoriert": "ignoriert"
+      }
     }
   },
   "services": {
@@ -585,6 +598,54 @@
         "id": {
           "name": "ID",
           "description": "ID des Belegs."
+        }
+      }
+    },
+    "hinweis_antwort": {
+      "name": "Hinweis beantworten",
+      "description": "Zustand eines Hinweises setzen – wie „Zu tun“ im peBs Assistenten: offen, zu prüfen, zu klären, wartet auf Antwort, später (bis zu einem Tag), erledigt, nichts zu tun, nein – mache ich nicht oder ignoriert. „offen“ nimmt die Antwort zurück.",
+      "fields": {
+        "id": {
+          "name": "Hinweis",
+          "description": "Kennung des Hinweises (Feld id in den Daten)."
+        },
+        "status": {
+          "name": "Zustand",
+          "description": "Neuer Zustand des Hinweises."
+        },
+        "spaeter": {
+          "name": "Wiederkommen am",
+          "description": "Nur bei „später“: ab diesem Tag steht der Hinweis wieder da (ab morgen, höchstens zwei Jahre voraus)."
+        }
+      }
+    },
+    "eintrag_erledigt": {
+      "name": "Hinweis abhaken (für den peBs Assistenten)",
+      "description": "Ruft der peBs Assistent auf, wenn Claude einen Hinweis abhaken soll, weil du in der Rückfrage gesagt hast, dass er für dich erledigt ist – mit „rueckgaengig“ wieder offen.",
+      "fields": {
+        "ziel": {
+          "name": "Ziel",
+          "description": "Welcher Eintrag: hinweis: und die Kennung des Hinweises."
+        },
+        "auftrag": {
+          "name": "Auftrag",
+          "description": "Kennung der Rückfrage im peBs Assistenten."
+        },
+        "grund": {
+          "name": "Grund",
+          "description": "Deine Antwort in der Rückfrage – steht als Notiz am Hinweis."
+        },
+        "antwort": {
+          "name": "Antwort",
+          "description": "Antwort von Claude."
+        },
+        "rueckgaengig": {
+          "name": "Rückgängig",
+          "description": "Die damals abgehakten Hinweise wieder öffnen – nur, solange sie noch so stehen."
+        },
+        "ziele": {
+          "name": "Ziele",
+          "description": "Beim Zurücknehmen: die damals abgehakten Einträge."
         }
       }
     }

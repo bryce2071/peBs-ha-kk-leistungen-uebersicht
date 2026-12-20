@@ -35,7 +35,9 @@ from .const import (
     DIENST_DIAGNOSE,
     DIENST_DOKUMENT_ENTFERNEN,
     DIENST_DOKUMENT_PERSON,
+    DIENST_EINTRAG_ERLEDIGT,
     DIENST_ERKRANKUNG,
+    DIENST_HINWEIS_ANTWORT,
     DIENST_KOMMUNIKATION,
     DIENST_KOMMUNIKATION_LOESCHEN,
     DIENST_KRANKMELDUNG,
@@ -47,6 +49,7 @@ from .const import (
     DIENST_ZZ_BELEG,
     DIENST_ZZ_BELEG_LOESCHEN,
     DIENST_ZZ_JAHR,
+    DOKUMENT_URL,
     DOMAIN,
     HOCHLADEN_URL,
     KARTE_URL,
@@ -57,6 +60,8 @@ from .const import (
     WS_ABO,
     WS_DATEN,
 )
+from .hinweise import ALIAS as HINWEIS_ALIAS
+from .hinweise import STATUS as HINWEIS_STATUS
 from .kommunikation import GRUND_NAMEN, KANAELE, RICHTUNGEN
 from .koordinator import KKLeistungen
 from .zuzahlung import ANTRAG, ARTEN, QUELLEN
@@ -125,6 +130,23 @@ SCHEMA_ZZ_BELEG = vol.Schema({
     vol.Optional("tage"): vol.Any(None, vol.All(vol.Coerce(int), vol.Range(min=0, max=366))),
     vol.Optional("ort"): _TEXT, vol.Optional("notiz"): _TEXT,
 })
+
+# ab 1.14.0: Hinweise abhaken – Zustände wie „Zu tun“ im peBs Assistenten, „spaeter“ mit Tag
+SCHEMA_HINWEIS_ANTWORT = vol.Schema({
+    vol.Required("id"): vol.All(cv.string, vol.Length(min=1, max=160)),
+    vol.Required("status"): vol.In([*HINWEIS_STATUS, "spaeter", *HINWEIS_ALIAS]),
+    vol.Optional("spaeter"): vol.Any(None, "", _datum),
+})
+# Der peBs Assistent hakt einen Hinweis ab, den Claude laut Rückfrage abhaken soll (wie in peBs Kontoauszüge)
+SCHEMA_EINTRAG_ERLEDIGT = vol.Schema({
+    vol.Required("ziel"): vol.All(cv.string, vol.Length(min=1, max=160)),
+    vol.Optional("auftrag", default=""): vol.All(cv.string, vol.Length(max=40)),
+    vol.Optional("grund", default=""): vol.All(cv.string, vol.Length(max=500)),
+    vol.Optional("antwort", default=""): vol.All(cv.string, vol.Length(max=1000)),
+    vol.Optional("rueckgaengig", default=False): cv.boolean,
+    vol.Optional("ziele", default=list): vol.All(cv.ensure_list, vol.Length(max=20),
+                                                 [vol.All(cv.string, vol.Length(max=160))]),
+}, extra=vol.REMOVE_EXTRA)
 
 
 def _geladen(hass: HomeAssistant) -> KKLeistungen | None:
@@ -221,6 +243,15 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async def _zz_beleg_loeschen(call: ServiceCall) -> ServiceResponse:
         return await (await _erlaubt(hass, call)).async_zuzahlung_beleg({}, loeschen=call.data["id"])
 
+    async def _hinweis_antwort(call: ServiceCall) -> ServiceResponse:
+        d = call.data
+        return await (await _erlaubt(hass, call)).async_hinweis_antwort(d["id"], d["status"], d.get("spaeter") or None)
+
+    async def _eintrag_erledigt(call: ServiceCall) -> ServiceResponse:
+        d = call.data
+        return await (await _erlaubt(hass, call)).async_eintrag_erledigt(d["ziel"], d["auftrag"], d["grund"],
+                                                                         d["antwort"], d["rueckgaengig"], d["ziele"])
+
     def anmelden(name: str, funktion: Any, schema: vol.Schema | None, antwort: SupportsResponse) -> None:
         hass.services.async_register(DOMAIN, name, funktion, schema=schema, supports_response=antwort)
 
@@ -244,11 +275,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     anmelden(DIENST_ZZ_JAHR, _zz_jahr, SCHEMA_ZZ_JAHR, optional)
     anmelden(DIENST_ZZ_BELEG, _zz_beleg, SCHEMA_ZZ_BELEG, optional)
     anmelden(DIENST_ZZ_BELEG_LOESCHEN, _zz_beleg_loeschen, SCHEMA_ID, optional)
+    anmelden(DIENST_HINWEIS_ANTWORT, _hinweis_antwort, SCHEMA_HINWEIS_ANTWORT, optional)
+    anmelden(DIENST_EINTRAG_ERLEDIGT, _eintrag_erledigt, SCHEMA_EINTRAG_ERLEDIGT, optional)
 
     websocket_api.async_register_command(hass, ws_daten)
     websocket_api.async_register_command(hass, ws_abonnieren)
     hass.http.register_view(HochladenAnsicht(hass))
     hass.http.register_view(DateiAnsicht(hass))
+    hass.http.register_view(DokumentAnsicht(hass))
     return True
 
 
@@ -281,8 +315,10 @@ def ws_abonnieren(hass: HomeAssistant, connection: websocket_api.ActiveConnectio
     def neu() -> None:
         k = _geladen(hass)
         status = (k.status if k else {}) or {}
+        # ab 1.14.0 mit aenderung: Antworten auf Hinweise ändern das Ergebnis ohne neuen Lauf
         connection.send_message(websocket_api.event_message(
-            msg["id"], {"zustand": status.get("zustand"), "letzter_lauf": status.get("letzter_lauf")}))
+            msg["id"], {"zustand": status.get("zustand"), "letzter_lauf": status.get("letzter_lauf"),
+                        "aenderung": k.aenderung if k else 0}))
 
     connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, SIGNAL_NEU, neu)
     connection.send_result(msg["id"])
@@ -341,6 +377,36 @@ class DateiAnsicht(HomeAssistantView):
         typ = "application/pdf" if pfad.lower().endswith(".pdf") else "text/plain; charset=utf-8"
         return web.FileResponse(pfad, headers={"Content-Type": typ, "Cache-Control": "private, no-store",
                                                "Content-Disposition": f'inline; filename="{os.path.basename(pfad)}"'})
+
+
+class DokumentAnsicht(HomeAssistantView):
+    """GET (ab 1.14.0): ein Dokument ansehen, das die Integration kennt – hochgeladen, aus Paperless oder Synology Drive
+    (über deren Integrationen). Die Karte holt es über einen signierten Link mit der Kennung aus ``dokumente[].ansicht``
+    und zeigt es unter dem Hinweis."""
+
+    url = DOKUMENT_URL + "/{kennung}"
+    name = "api:pebs_kk_leistungen:dokument"
+    requires_auth = True
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+
+    async def get(self, request: web.Request, kennung: str) -> web.StreamResponse:
+        k = _geladen(self.hass)
+        if k is None or not _darf(k, request.get("hass_user")):
+            return web.Response(status=403, text="Nicht erlaubt")
+        if not kennung.isalnum() or len(kennung) > 40:
+            return web.Response(status=404, text="Dokument nicht gefunden")
+        try:
+            erg = await k.async_dokument(kennung)
+        except Exception as err:  # noqa: BLE001 – Paperless oder Drive nicht erreichbar
+            return web.Response(status=502, text=f"Dokument nicht abrufbar: {err}"[:300])
+        if erg is None:
+            return web.Response(status=404, text="Dokument nicht gefunden")
+        daten, typ, name = erg
+        sicher = "".join(c if c.isalnum() or c in "._- " else "_" for c in name)[:120] or "dokument"
+        return web.Response(body=daten, headers={"Content-Type": typ, "Cache-Control": "private, no-store",
+                                                 "Content-Disposition": f'inline; filename="{sicher}"'})
 
 
 # ---------------------------------------------------------------- Eintrag

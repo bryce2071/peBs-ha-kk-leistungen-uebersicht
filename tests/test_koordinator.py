@@ -219,3 +219,105 @@ def test_zuzahlungen(kk):
     asyncio.run(kk.async_zuzahlung_beleg({}, loeschen=erg["beleg"]))
     asyncio.run(kk.async_zuzahlung_jahr({"jahr": jahr, "loeschen": True}))
     assert kk.daten["zuzahlung"] == {"jahre": {}, "belege": {}}
+
+
+# ---------------------------------------------------------------- ab 1.14.0: Hinweise abhaken
+
+def _hinweis(k, anfang):
+    from custom_components.pebs_kk_leistungen import hinweise  # noqa: PLC0415
+
+    return next(h for h in hinweise.alle_hinweise(k.ergebnis) if h["id"].startswith(anfang))
+
+
+def test_hinweise_haben_feste_kennungen(kk):
+    from custom_components.pebs_kk_leistungen import hinweise  # noqa: PLC0415
+
+    for a in kk.ergebnis["auswertung"].values():
+        ids = [h["id"] for h in a["hinweise"]]
+        assert all(ids) and len(ids) == len(set(ids))
+        assert all(i.isascii() for i in ids)  # gleicher Schlüssel in Karte (UTF-16) und Python
+    assert all(h["antwort"] == {"status": "offen", "offen": True, "zu": False}
+               for h in hinweise.alle_hinweise(kk.ergebnis))
+    d = _hinweis(kk, "datenstand:")
+    assert [x["key"] for x in d["dokumente"]] == ["datei:leistungsauskunft.pdf"]
+    json.dumps(kk.ergebnis)
+
+
+def test_hinweis_beantworten_wie_zu_tun(kk):
+    zentrale = ("pebs_assistent", "verbund_status")
+    kk.hass.services.da[zentrale] = {"ok": True}
+    hid = _hinweis(kk, "zahn:kontrolle:")["id"]
+
+    async def ablauf():
+        r = await kk.async_hinweis_antwort(hid, "erledigt")
+        await kk.hass.aufgaben_abwarten()
+        return r
+
+    r = asyncio.run(ablauf())
+    assert r["ok"] and r["status"] == "erledigt" and r["vorher"] == {"status": "offen", "spaeter": ""}
+    assert all(h["antwort"]["zu"] for a in kk.ergebnis["auswertung"].values() for h in a["hinweise"]
+               if h["id"] == hid)
+    assert kk.ergebnis["hinweise_offen"] == 3 and kk.aenderung == 1
+    # an die Zentrale nur Prüfsumme, neutraler Titel, Schlüssel aus „Weitergeben“ – keine Bezüge
+    (domain, dienst, daten), = [a for a in kk.hass.services.aufrufe if a[:2] == zentrale]
+    assert daten["herkunft"] == "pebs_kk_leistungen" and daten["status"] == "erledigt"
+    assert daten["id"].startswith("kk") and "zahn" not in daten["id"] and daten["bezuege"] == []
+    assert daten["titel"] == "Hinweis in peBs Krankenkassenleistungen"
+    assert daten["schluessel"] == koordinator.wg_schluessel("peBs Krankenkassenleistungen", f"hinweis:{hid}")
+    # „nichts zu tun“ ist im Verbund auch erledigt – kein zweiter Aufruf; „offen“ meldet wieder
+    asyncio.run(kk.async_hinweis_antwort(hid, "hat_sich_erledigt"))
+    assert len(kk.hass.services.aufrufe) == 1
+    r = asyncio.run(kk.async_hinweis_antwort(hid, "spaeter", "2026-12-24"))
+    assert r["ok"] and r["status"] == "spaeter" and r["spaeter"] == "2026-12-24"
+    assert r["vorher"]["status"] == "hat_sich_erledigt"
+    st = _hinweis(kk, hid)["antwort"]
+    assert st["status"] == "spaeter" and not st["offen"]
+
+    async def zurueck():
+        r = await kk.async_hinweis_antwort(hid, "offen")
+        await kk.hass.aufgaben_abwarten()
+        return r
+
+    assert asyncio.run(zurueck())["status"] == "offen"
+    assert hid not in kk.daten["antworten"]
+    assert [a[2]["status"] for a in kk.hass.services.aufrufe] == ["erledigt", "spaeter", "offen"]
+    # gespeichert und nach dem Laden wieder da
+    asyncio.run(kk.async_hinweis_antwort(hid, "zu_klaeren"))
+    k2 = koordinator.KKLeistungen(kk.hass, kk.entry)
+    asyncio.run(k2.async_laden())
+    assert k2.daten["antworten"][hid]["status"] == "zu_klaeren"
+    # Fehler: unbekannter Hinweis, „später“ ohne gültigen Tag
+    assert not asyncio.run(kk.async_hinweis_antwort("gibt:es:nicht", "erledigt"))["ok"]
+    assert "morgen" in asyncio.run(kk.async_hinweis_antwort(hid, "spaeter", "2026-12-06"))["fehler"]
+    assert kk.diagnose()["antworten"] == {"zu_klaeren": 1}
+
+
+def test_claude_hakt_hinweis_ab(kk):
+    hid = _hinweis(kk, "datenstand:")["id"]
+    ziel = f"hinweis:{hid}"
+    r = asyncio.run(kk.async_eintrag_erledigt(ziel, "a1", "Hab ich gesehen, passt so"))
+    assert r["ok"] and r["ziele"] == [ziel] and "erledigt" in r["text"]
+    a = kk.daten["antworten"][hid]
+    assert a["von"] == "claude" and a["auftrag"] == "a1" and "passt so" in a["notiz"]
+    assert _hinweis(kk, hid)["antwort"]["von"] == "claude"
+    assert "war schon" in asyncio.run(kk.async_eintrag_erledigt(ziel, "a2"))["text"]
+    # zurücknehmen nur mit demselben Auftrag – und nur, solange es so steht
+    assert not asyncio.run(kk.async_eintrag_erledigt(ziel, "a2", rueckgaengig=True, ziele=[ziel]))["ok"]
+    r = asyncio.run(kk.async_eintrag_erledigt(ziel, "a1", rueckgaengig=True, ziele=[ziel]))
+    assert r["ok"] and hid not in kk.daten["antworten"]
+    asyncio.run(kk.async_eintrag_erledigt(ziel, "a3"))
+    asyncio.run(kk.async_hinweis_antwort(hid, "erledigt"))  # von Hand geändert
+    assert not asyncio.run(kk.async_eintrag_erledigt(ziel, "a3", rueckgaengig=True, ziele=[ziel]))["ok"]
+    assert not asyncio.run(kk.async_eintrag_erledigt("dok:x", "a4"))["ok"]
+    assert not asyncio.run(kk.async_eintrag_erledigt("hinweis:weg", "a4"))["ok"]
+
+
+def test_dokument_ansehen(kk):
+    doks = {d["key"]: d for d in kk.ergebnis["dokumente"]}
+    kennung = doks["datei:leistungsauskunft.pdf"]["ansicht"]
+    assert kennung.isalnum() and "leistungsauskunft" not in kennung
+    daten, typ, name = asyncio.run(kk.async_dokument(kennung))
+    assert typ == "application/pdf" and daten[:5] == b"%PDF-" and name == "leistungsauskunft.pdf"
+    daten, typ, _name = asyncio.run(kk.async_dokument(doks["datei:au.txt"]["ansicht"]))
+    assert typ.startswith("text/plain")
+    assert asyncio.run(kk.async_dokument("unbekannt")) is None

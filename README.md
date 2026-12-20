@@ -75,6 +75,14 @@ Synology Drive (WebDAV), mailbox (IMAP). German user interface. Not medical advi
 - **Hinweise:** Datenstand und wann die nächste Auskunft zu erwarten ist, fehlende Zahnarzt-Kontrolle,
   Dosisänderungen, bald fällige Rezepte, lange Krankheitsfälle, Belastungsgrenze erreicht, ablaufende Fristen für
   zu viel gezahlte Zuzahlungen, Vorauszahlung fürs nächste Jahr – mit Quelle.
+- **Hinweise abhaken (ab 1.14.0)** – mit denselben Antworten wie „Zu tun“ im peBs Assistenten: Kreis zum Abhaken,
+  Auswahl mit offen, zu prüfen, zu klären, wartet auf Antwort, später (bis zu einem Tag) sowie erledigt, nichts zu
+  tun, nein – mache ich nicht und ignoriert; danach „Rückgängig“. Abgeschlossene stehen zugeklappt unter „Erledigt“,
+  zurückgestellte unter „Zurückgestellt“. Darunter, wo es etwas gibt, **Details**: Dokumente zum Anzeigen direkt im
+  Hinweis (Leistungsauskunft, Krankmeldungen, Patientenquittungen – gezeichnet mit pdf.js aus dem peBs Assistenten),
+  Buchungen aus peBs Kontoauszüge (Erstattung, Krankengeld, Vorauszahlung, Apotheken) und offene Rechnungen aus
+  „Zu überweisen“ im peBs Assistenten. Claude hakt einen Hinweis ab, wenn du in einer Rückfrage („Claude fragen“)
+  schreibst, dass er erledigt ist; hakst du ihn ab, schließen Claude-Fragen und Aufgaben daraus mit.
 
 ## Installation
 
@@ -106,6 +114,10 @@ schicken. Sie wird einmal im Jahr aktualisiert und reicht bis zu 10 Jahre zurüc
   Wikipedia (bzw. an die gewählte KI-Aufgabe) – keine Namen, Diagnosen oder Daten.
 - Die Diagnose-Funktion (Dienst `diagnose`, Diagnosedaten der Integration) liefert nur Zählwerte – ohne Namen,
   Diagnosen oder Medikamente.
+- Antworten auf Hinweise meldet die Integration an den peBs Assistenten (peBs-Verbund), damit Claude-Fragen und
+  Aufgaben daraus mit erledigt sind – nur mit einer Prüfsumme als Kennung, einem neutralen Titel und dem Stand, ohne
+  Namen, Diagnosen, Medikamente oder Daten. Für die Buchungen unter einem Hinweis fragt die Karte peBs Kontoauszüge
+  in Home Assistant (Suchwort wie der Name der Kasse oder „Apotheke“ und ein Zeitraum).
 
 ## Entitäten
 
@@ -132,6 +144,8 @@ schicken. Sie wird einmal im Jahr aktualisiert und reicht bis zu 10 Jahre zurüc
 | `dokument_zuordnen`, `dokument_entfernen`, `an_paperless_senden` | Dokumente verwalten |
 | `zuzahlung_jahr_speichern` | Einnahmen, Haushalt, „chronisch krank“, Quelle der Zuzahlungen und Stand des Antrags eines Jahres |
 | `zuzahlung_beleg_speichern`, `zuzahlung_beleg_loeschen` | eigene Belege über Zuzahlungen (ohne Betrag: aus Preis bzw. Tagen ausgerechnet) |
+| `hinweis_antwort` | Zustand eines Hinweises (`id`, `status` wie „Zu tun“ im peBs Assistenten, bei `spaeter` der Tag) – `offen` nimmt die Antwort zurück |
+| `eintrag_erledigt` | für den peBs Assistenten: Claude hakt einen Hinweis laut Rückfrage ab (`ziel` = `hinweis:<id>`, mit `rueckgaengig` zurück) |
 
 ## So wird gerechnet
 

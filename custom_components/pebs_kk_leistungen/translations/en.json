@@ -199,6 +199,19 @@
         "haushaltshilfe": "Household help",
         "sonstige": "Other"
       }
+    },
+    "hinweis_status": {
+      "options": {
+        "offen": "open",
+        "zu_pruefen": "to check",
+        "zu_klaeren": "to clarify",
+        "wartet": "waiting for reply",
+        "spaeter": "later",
+        "erledigt": "done",
+        "hat_sich_erledigt": "nothing to do",
+        "abgelehnt": "no – won't do",
+        "ignoriert": "ignored"
+      }
     }
   },
   "services": {
@@ -585,6 +598,54 @@
         "id": {
           "name": "ID",
           "description": "Receipt ID."
+        }
+      }
+    },
+    "hinweis_antwort": {
+      "name": "Answer a notice",
+      "description": "Set the state of a notice – like “To do” in peBs Assistent: open, to check, to clarify, waiting for reply, later (until a day), done, nothing to do, no – won't do or ignored. “offen” removes the answer.",
+      "fields": {
+        "id": {
+          "name": "Notice",
+          "description": "ID of the notice (field id in the data)."
+        },
+        "status": {
+          "name": "State",
+          "description": "New state of the notice."
+        },
+        "spaeter": {
+          "name": "Back on",
+          "description": "Only for “later”: the notice is back from this day on (from tomorrow, at most two years ahead)."
+        }
+      }
+    },
+    "eintrag_erledigt": {
+      "name": "Tick off a notice (for peBs Assistent)",
+      "description": "Called by peBs Assistent when Claude should tick off a notice because you said in your question that it is done for you – with “rueckgaengig” open again.",
+      "fields": {
+        "ziel": {
+          "name": "Target",
+          "description": "Which entry: hinweis: and the ID of the notice."
+        },
+        "auftrag": {
+          "name": "Request",
+          "description": "ID of the question in peBs Assistent."
+        },
+        "grund": {
+          "name": "Reason",
+          "description": "Your reply in the question – stored as a note on the notice."
+        },
+        "antwort": {
+          "name": "Answer",
+          "description": "Answer from Claude."
+        },
+        "rueckgaengig": {
+          "name": "Undo",
+          "description": "Open the notices ticked off back then – only while they are unchanged."
+        },
+        "ziele": {
+          "name": "Targets",
+          "description": "When undoing: the entries ticked off back then."
         }
       }
     }

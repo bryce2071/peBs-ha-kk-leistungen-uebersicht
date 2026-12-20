@@ -15,6 +15,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from . import kalender, wissen, zellen
+from .hinweise import kennung
 from .kommunikation import GRUND_NAMEN
 
 ALLE = "alle"
@@ -979,7 +980,9 @@ def hinweise_bilden(kpi: dict[str, Any], medikamente: list[dict[str, Any]], aend
     if kpi["leistungen"] and stand:
         alter = (_d(heute) - stand).days
         naechste = (stand + timedelta(days=365)).isoformat()
-        h.append({"art": "info" if alter < 330 else "pruefen", "icon": "mdi:calendar-sync",
+        # ab 1.14.0 feste Kennungen (zum Abhaken): nach elf Monaten ein neuer Hinweis – die nächste Auskunft ist fällig
+        h.append({"id": f"datenstand:{datenstand[:10]}" + ("" if alter < 330 else ":faellig"),
+                  "art": "info" if alter < 330 else "pruefen", "icon": "mdi:calendar-sync",
                   "titel": f"Datenstand {datenstand[8:10]}.{datenstand[5:7]}.{datenstand[:4]}",
                   "text": wissen.LEISTUNGSAUSKUNFT_TEXT + (
                       f" Die nächste Auskunft ist etwa ab {naechste[8:10]}.{naechste[5:7]}.{naechste[:4]} zu "
@@ -989,16 +992,19 @@ def hinweise_bilden(kpi: dict[str, Any], medikamente: list[dict[str, Any]], aend
     if zahn["termine"]:
         vorjahr = next((k for k in zahn["kette"] if k["jahr"] == jahr - 1), None)
         if vorjahr and vorjahr["zustand"] == "nein":
-            h.append({"art": "pruefen", "icon": "mdi:tooth-outline", "titel": f"Keine Zahnarzt-Kontrolle {jahr - 1}",
+            h.append({"id": f"zahn:kontrolle:{jahr - 1}:fehlt", "art": "pruefen", "icon": "mdi:tooth-outline",
+                      "titel": f"Keine Zahnarzt-Kontrolle {jahr - 1}",
                       "text": "In den Daten fehlt für das Vorjahr die Kontrolluntersuchung. Das kann am Datenstand "
                               "liegen – sonst unterbricht es die Bonusheft-Kette (Zuschuss zum Zahnersatz).",
                       "quelle": "bonus"})
         if zahn["dieses_jahr_offen"] and int(heute[5:7]) >= 9:
-            h.append({"art": "info", "icon": "mdi:calendar-check", "titel": f"Zahnarzt-Kontrolle {jahr}",
+            h.append({"id": f"zahn:kontrolle:{jahr}:offen", "art": "info", "icon": "mdi:calendar-check",
+                      "titel": f"Zahnarzt-Kontrolle {jahr}",
                       "text": "Für dieses Jahr ist noch keine Kontrolle in den Daten (die Daten können Monate "
                               "verzögert sein). Für das Bonusheft zählt eine Kontrolle je Kalenderjahr.",
                       "quelle": "bonus"})
-        h.append({"art": "info", "icon": "mdi:trophy-outline",
+        h.append({"id": f"zahn:bonus:{zahn['prozent_2026']}:{zahn['prozent_2027']}:{zahn['lueckenlos_seit'] or ''}",
+                  "art": "info", "icon": "mdi:trophy-outline",
                   "titel": f"Bonusheft: {zahn['prozent_2026']} % (2026), ab 2027 {zahn['prozent_2027']} %",
                   "text": ("Lückenlos seit " + str(zahn["lueckenlos_seit"]) + ". " if zahn["lueckenlos_seit"]
                            else "") + "Zuschuss zum Zahnersatz bis Ende 2026: 60 %, mit 5 Jahren Bonusheft 70 %, "
@@ -1007,12 +1013,14 @@ def hinweise_bilden(kpi: dict[str, Any], medikamente: list[dict[str, Any]], aend
     neu = [a for a in aenderungen if a["art"] in ("staerke", "tagesdosis") and stand and
            (stand - _d(a["datum"])).days <= 365]
     if neu:
-        h.append({"art": "info", "icon": "mdi:swap-vertical", "titel": f"{len(neu)} Dosisänderung(en) im letzten Jahr",
+        h.append({"id": "dosis:" + kennung(*sorted(f"{a['medikament']}|{a['datum']}|{a['text']}" for a in neu)),
+                  "art": "info", "icon": "mdi:swap-vertical", "titel": f"{len(neu)} Dosisänderung(en) im letzten Jahr",
                   "text": "; ".join(f"{a['medikament']}: {a['text']}" for a in neu[:4]), "quelle": ""})
     faellig = [m for m in medikamente if m["naechstes"] and not m["ausgeblendet"] and m["dauer"] and
                heute <= m["naechstes"] <= (_d(heute) + timedelta(days=21)).isoformat()]
     if faellig:
-        h.append({"art": "info", "icon": "mdi:prescription",
+        h.append({"id": "rezept:" + kennung(*sorted(f"{m.get('key') or m['name']}|{m['naechstes']}" for m in faellig)),
+                  "art": "info", "icon": "mdi:prescription",
                   "titel": "Rezept bald fällig (geschätzt)",
                   "text": "; ".join(f"{m['name']}: etwa {m['naechstes'][8:10]}.{m['naechstes'][5:7]}."
                                     f"{m['naechstes'][:4]}" for m in faellig[:5]) +
@@ -1020,20 +1028,27 @@ def hinweise_bilden(kpi: dict[str, Any], medikamente: list[dict[str, Any]], aend
                   "quelle": ""})
     for f in au["faelle"][:3]:
         if f["nahe_6_wochen"] or f["ueber_6_wochen"]:
-            h.append({"art": "pruefen", "icon": "mdi:bed-outline",
+            # Kennung je Fall und Stufe: über 6 Wochen (Krankengeld) kommt der Hinweis neu, auch wenn er abgehakt war
+            h.append({"id": f"au:fall:{f['von']}:{f.get('person') or ''}:{'ueber' if f['ueber_6_wochen'] else 'nahe'}",
+                      "art": "pruefen", "icon": "mdi:bed-outline", "von": f["von"], "bis": f["bis"],
+                      "belege": sorted({str(b).split("#")[0] for b in f.get("bescheinigungen") or []
+                                        if b and "#" in str(b)}),
                       "titel": f"Krankheitsfall mit {f['tage']} Tagen",
                       "text": "Die Lohnfortzahlung läuft je Krankheit bis zu 6 Wochen (42 Tage); danach zahlt die "
                               "Krankenkasse Krankengeld. Wiederholte Krankmeldungen wegen derselben Krankheit "
                               "werden zusammengerechnet.", "quelle": "efzg"})
             break
     for g in au["gleiche_diagnose_12m"][:1]:
-        h.append({"art": "info", "icon": "mdi:counter", "titel": f"{g['tage']} Krankheitstage mit {g['icd']} (12 Monate)",
+        stufe = "ueber" if g["tage"] > 42 else "nahe" if g["tage"] >= 35 else "drei"
+        h.append({"id": f"au:diagnose:{kennung(g['icd'])}:{stufe}", "art": "info", "icon": "mdi:counter",
+                  "titel": f"{g['tage']} Krankheitstage mit {g['icd']} (12 Monate)",
                   "text": "Bei derselben Krankheit zählen die Tage für die 6-Wochen-Grenze zusammen, außer es lagen "
                           "6 Monate ohne Krankmeldung wegen dieser Krankheit dazwischen oder seit Beginn der ersten "
                           "Krankmeldung sind 12 Monate vergangen.", "quelle": "efzg"})
     letztes = max(kosten["zuzahlung"], default=None)
     if letztes and kosten["zuzahlung"][letztes] >= 100:
-        h.append({"art": "info", "icon": "mdi:cash-refund",
+        h.append({"id": f"zz:{letztes}:summe", "art": "info", "icon": "mdi:cash-refund", "tab": "zuzahlung",
+                  "jahr": int(letztes) if str(letztes).isdigit() else letztes,
                   "titel": f"Zuzahlungen {letztes}: {kosten['zuzahlung'][letztes]:.2f} €".replace(".", ","),
                   "text": wissen.ZUZAHLUNG_TEXT, "quelle": "zuzahlung"})
     return h

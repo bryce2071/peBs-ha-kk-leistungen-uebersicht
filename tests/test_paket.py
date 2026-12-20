@@ -83,3 +83,26 @@ def test_manifest():
     assert m["domain"] == "pebs_kk_leistungen" and m["name"].startswith("peBs ")
     assert m["config_flow"] and m["single_config_entry"]
     assert "websocket_api" in m["dependencies"] and "http" in m["dependencies"]
+
+
+def test_hinweis_zustaende_in_karte_und_dienst_gleich():
+    """ab 1.14.0: Karte, Dienst und hinweise.py kennen dieselben Zustände (wie „Zu tun“ im peBs Assistenten)."""
+    from custom_components.pebs_kk_leistungen import hinweise
+
+    text = KARTE.read_text()
+    liste = re.search(r"const AUFGABE_STATUS = (\[.*?\]\]);", text).group(1)
+    paare = re.findall(r'\["(\w+)", "([^"]+)"\]', liste)
+    assert tuple(k for k, _ in paare) == hinweise.STATUS
+    assert all(hinweise.STATUS_TEXT[k] == v for k, v in paare)
+    abschluss = re.search(r"const STATUS_ABSCHLUSS = \[(.*?)\];", text).group(1)
+    assert tuple(re.findall(r'"(\w+)"', abschluss)) == hinweise.ABSCHLUSS
+    dienste = yaml.safe_load((PAKET / "services.yaml").read_text())
+    optionen = dienste["hinweis_antwort"]["fields"]["status"]["selector"]["select"]["options"]
+    assert set(optionen) == {*hinweise.STATUS, "spaeter"}
+
+
+def test_pdfjs_kein_zweite_versionsnummer():
+    """Die Release-Action liest das erste „…VERSION = "x.y.z"“ der Karte – pdf.js heißt deshalb PDFJS_STAND."""
+    text = KARTE.read_text()
+    treffer = re.findall(r"""\b[A-Z_]*VERSION\s*=\s*["'](\d+\.\d+\.\d+[^"']*)["']""", text)
+    assert len(set(treffer)) == 1

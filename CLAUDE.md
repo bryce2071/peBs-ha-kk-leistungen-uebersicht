@@ -51,3 +51,45 @@
   in allen peBs-Karten, nach „Weitergeben“), `_verbundHtml(id, bezuege)` unter jedem Hinweis (`hinweis:<id>`) und jedem
   Dokument (`dok:<key>`; Bezug nur der Schlüssel `paperless:<Kennung>` selbst) – Schlüssel aus „Weitergeben“ mit
   derselben id, so zeigt die Zentrale Claude-Fragen und Aufgaben daraus. Hilfe „Wichtig zu wissen“.
+- Ab 1.14.0 meldet die Integration Antworten auf Hinweise an `pebs_assistent.verbund_status` (nur Prüfsumme,
+  neutraler Titel, Schlüssel, Stand – siehe „Hinweise abhaken“) und bietet `eintrag_erledigt` (Claude hakt ab).
+
+## Hinweise abhaken (ab 1.14.0)
+
+- Wunsch des Nutzers: Hinweise im Stil der anderen peBs-Integrationen, mit den Antworten von „Zu tun“ im peBs
+  Assistenten. Regeln ohne HA in `hinweise.py`: `STATUS`/`ABSCHLUSS`/`STATUS_TEXT` (gleiche Schlüssel und Texte wie
+  `logik.AUFGABE_STATUS` im Assistenten – `hat_sich_erledigt` = „nichts zu tun“, `abgelehnt` = „nein – mache ich
+  nicht“), `antwort_neu` (Dienst; „spaeter“ = status offen + `spaeter` ab morgen bis `SPAETER_MAX_TAGE`, „offen“ =
+  Antwort weg), `stand` (was die Karte zeigt: status mit „spaeter“, offen, zu, wieder, zeit, von, notiz),
+  `verbund_status`, `anwenden` (hängt `h["antwort"]` an jeden Hinweis, merkt `gesehen`), `aufraeumen`
+  (`VERGESSEN_TAGE`), `ergaenzen` (Details je Kennung: `dokumente`, `buchungen` {titel, filter für
+  `pebs_kontoauszuege.buchungen`}, `zahlungen`). Antworten in `daten["antworten"]` je Hinweis-Kennung.
+- Jeder Hinweis hat eine feste `id` (`auswertung.hinweise_bilden`, `zuzahlung.hinweise`), nur ASCII (gleicher Schlüssel
+  in Karte und Python), Namen von Mitteln/Diagnosen nur als `hinweise.kennung`. Ändert sich die Sache, ändert sich die
+  Kennung bewusst (Datenstand nach elf Monaten `:faellig`, Krankheitsfall `:nahe` → `:ueber`, Bonusheft-Prozente,
+  Jahr) – dann kommt ein neuer, offener Hinweis. Neue Hinweise immer mit fester Kennung anlegen.
+- `koordinator`: `_hinweise_fertig` am Ende von `_berechnen` (Details, Antworten, `ergebnis["aenderung"]`);
+  `async_hinweis_antwort` (Dienst `hinweis_antwort`, Antwort mit `vorher` für „Rückgängig“) und
+  `async_eintrag_erledigt` (Dienst `eintrag_erledigt` für den Assistenten, gleiche Felder wie in peBs Kontoauszüge;
+  zurück nur, solange `von: claude` und `auftrag` passen) wirken über `_antworten_uebernehmen` ohne neue Auswertung
+  (zählt `aenderung` hoch; das Abo der Karte schickt `aenderung` mit, die Karten laden dann neu).
+  `_verbund_melden_spaeter` meldet nur, wenn sich der Stand im Verbund ändert (offen | erledigt | ignoriert | spaeter),
+  an `pebs_assistent.verbund_status` – Kennung `hinweise.zentrale_id` (Prüfsumme), Titel `ZENTRALE_TITEL`, Schlüssel
+  `wg_schluessel(NAME, "hinweis:<id>")` (= `PebsWeitergeben.schluessel`), keine Bezüge. Gesundheitsdaten gehen so nicht
+  an andere Integrationen; der Assistent schließt damit Claude-Fragen und Aufgaben aus „Als Aufgabe“.
+- Dokumente ansehen: `DokumentAnsicht` (`/api/pebs_kk_leistungen/dokument/<ansicht>`, nur wer die Daten sehen darf),
+  `ansicht` = `dok_kennung(key)` je Dokument aus `ANSEHEN` (datei, paperless – Original, sonst Archiv-PDF –, drive).
+  Die Karte zeichnet PDFs mit pdf.js aus dem peBs Assistenten (`PDFJS_BASIS` = `/pebs_assistent_dateien/pdfjs/`,
+  `PDFJS_STAND` = dessen `PDFJS_VERSION` – ändert der Assistent Pfad oder Version, hier mitziehen; der Name
+  `PDFJS_STAND`, weil die Release-Action jedes `…VERSION = "x.y.z"` in der Karte als Versionsnummer liest); ohne ihn „In neuem Fenster
+  öffnen“. Links in andere Karten: `orte.finden` (Dashboards nach `custom:pebs-kontoauszuege-karte` bzw.
+  `custom:pebs-zahlungen-karte`, `ORTE_S` gemerkt) → `einstellungen.orte`.
+- Karte: `_hinweiseHtml` (offene, dann Balken „Zurückgestellt“/„Erledigt“ über `_hBereichHtml`, offen mit
+  „… zuklappen“ auch am Ende), `_hinweis` (Kreis `h-haken`, Auswahl `select.st-wahl[data-hinweis]` mit `statusWahl`,
+  Formular `_hSpaeterHtml`, Details `_hDetailsHtml` mit `_hDokHtml`/`_hBuchHtml`/`_hZahlHtml`, Weitergeben mit
+  `erledigen` nur bei offenen), Aktionen `h-…` in `_hAktion`, Meldung mit „Rückgängig“ (`_meldung(text, {aktion,
+  text})`, übersteht das Neuzeichnen), Dokumente `_dokEinsetzen`/`_dokLaden`/`_pdfZeichnen`. Offene Zahlungen liest
+  `_hZahlungen` aus dem Sensor „Zu überweisen“ des Assistenten (`attributes.liste`, Wörter `ZAHLUNG_WOERTER` + Kasse).
+  Hilfe: „Wichtig zu wissen“ und „So funktioniert's“ (Übersicht). Tests: `tests/test_hinweise.py`,
+  `test_hinweis_*`/`test_claude_hakt_hinweis_ab`/`test_dokument_ansehen` (koordinator).
+
