@@ -43,3 +43,11 @@
 - Von selbst rollt die Karte nur über `PebsPosition.zeigen(el)`: nur so weit, dass der Anfang zu sehen ist
   (`{ ganz: true }`: das ganze Element, wenn es passt) – kein `scrollIntoView` mit `block: "start"`/`"center"`, nie von
   selbst ganz nach oben. `{ oben: true }` nur für Sprünge aus einer anderen Karte (Link mit Parameter).
+
+## peBs-Verbund (ab 1.13.0)
+
+- Zentrale im peBs Assistenten (ab 1.69.0, Beschreibung dort in `docs/verbund.md`). Gesundheitsdaten gehen nicht an
+  andere Integrationen: kein `verbund_suchen`, keine eigenen Einträge. Karte: gemeinsamer Baustein `PebsVerbund` (gleich
+  in allen peBs-Karten, nach „Weitergeben“), `_verbundHtml(id, bezuege)` unter jedem Hinweis (`hinweis:<id>`) und jedem
+  Dokument (`dok:<key>`; Bezug nur der Schlüssel `paperless:<Kennung>` selbst) – Schlüssel aus „Weitergeben“ mit
+  derselben id, so zeigt die Zentrale Claude-Fragen und Aufgaben daraus. Hilfe „Wichtig zu wissen“.

@@ -5,7 +5,7 @@
  * Tooltip und Tabellenansicht zu jedem Diagramm.
  * Optionen: tab (Start-Reiter), person (Schlüssel oder person.xyz), titel.
  */
-const VERSION = "1.12.0";
+const VERSION = "1.13.0";
 const DOMAIN = "pebs_kk_leistungen";
 const HERKUNFT = "peBs Krankenkassenleistungen";
 const STATUS_SENSOR = "sensor.pebs_kk_status";
@@ -2266,6 +2266,230 @@ PebsWeitergeben.STIL = `.pebs-wg { display:flex; flex-wrap:wrap; align-items:cen
   @media print { .pebs-wg { display:none !important; } }`;
 // ------------------------------------------------------------------ Ende „Weitergeben“
 
+// ------------------------------------------------------------------ Verbund (gleich in allen peBs-Karten)
+// peBs-Verbund: Unter jedem Eintrag (Meldung, Hinweis, Aufgabe, Frage …) steht eingeklappt eine Kurzzeile „Dazu in
+// anderen Integrationen: …“ – was die Zentrale im peBs Assistenten (Dienst zusammenhang, ab Assistent 1.69.0) zu
+// diesem Eintrag in den anderen peBs-Integrationen findet: dieselbe Sache dort (mit Stand), Buchungen, Bestellungen,
+// Dokumente, Mails, Claude-Fragen und Aufgaben. Antippen klappt alles auf, „Öffnen“ springt zum Eintrag. Wurde
+// dieselbe Sache woanders erledigt, steht darunter „Erledigt in … am …“. Ohne die Zentrale fehlt die Zeile; findet
+// sie nichts, auch.
+// Karte: PebsVerbund.html(karte, { herkunft, id, schluessel, bezuege }) gibt die Zeile als HTML zurück – herkunft =
+// Domain der Integration, id = Kennung des Eintrags dort, schluessel = Schlüssel aus „Weitergeben“
+// (PebsWeitergeben.schluessel, daran hängen Claude-Fragen und Aufgaben), bezuege = Liste „art:wert“ (buchung:…,
+// vertrag:…, bestellnr:…, vertragsnr:…, paperless:…, mail:…; Beschreibung in docs/verbund.md im Repo
+// peBs-Assistent). Die Kurzzeilen aller gezeigten Einträge holt der Baustein gesammelt mit einem Aufruf kurz nach
+// dem Zeichnen (gemerkt PebsVerbund.MERKEN_MS), das Aufgeklappte beim Antippen. Er zeichnet nur seine eigene Zeile
+// neu – die Karte muss dafür nichts tun. Klicks fängt er an this.shadowRoot ab (Erfassungsphase).
+class PebsVerbund {
+  static html(karte, e) {
+    if (!karte || !e || !e.herkunft || !e.id || !PebsVerbund.da(karte)) return "";
+    const k = PebsVerbund.schluessel(e);
+    PebsVerbund.eintraege.set(k, {
+      herkunft: String(e.herkunft), id: String(e.id), schluessel: e.schluessel ? String(e.schluessel) : "",
+      bezuege: (Array.isArray(e.bezuege) ? e.bezuege : []).map(String).slice(0, 80),
+    });
+    PebsVerbund.binden(karte);
+    PebsVerbund.planen(karte, k);
+    return `<div class="pebs-vb" data-pebs-vb="${k}">${PebsVerbund.zeile(k)}</div>`;
+  }
+
+  static da(karte) {
+    const s = karte && karte._hass && karte._hass.services;
+    return !!(s && s.pebs_assistent && s.pebs_assistent.zusammenhang);
+  }
+
+  static schluessel(e) {
+    const s = `${e.herkunft}|${e.id}`;
+    let h = 0x811c9dc5;
+    for (let i = 0; i < s.length; i += 1) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return `v${h.toString(36)}`;
+  }
+
+  // Kurzzeile (zugeklappt) bzw. alles (aufgeklappt)
+  static zeile(k) {
+    const esc = PebsVerbund.esc;
+    const r = PebsVerbund.cache.get(k);
+    if (!r || !r.daten) return "";
+    const d = r.daten;
+    const erledigt = d.erledigt && d.erledigt.text
+      ? `<div class="pebs-vb-erledigt"><ha-icon icon="mdi:check-circle-outline"></ha-icon><span>${esc(d.erledigt.text)}</span></div>` : "";
+    if (!d.anzahl) return erledigt;
+    const auf = PebsVerbund.offen.has(k);
+    const kopf = `<div class="pebs-vb-kopf" data-pebs-vb-auf="${k}" role="button" tabindex="0" title="${auf ? "Zuklappen" : "Alles zeigen, was die anderen peBs-Integrationen dazu wissen"}">`
+      + `<ha-icon icon="mdi:link-variant"></ha-icon><span><b>Dazu in anderen Integrationen:</b> ${esc(d.kurz || `${d.anzahl} Treffer`)}</span>`
+      + `<ha-icon class="pebs-vb-pfeil" icon="mdi:chevron-${auf ? "up" : "down"}"></ha-icon></div>`;
+    return kopf + erledigt + (auf ? `<div class="pebs-vb-inhalt">${PebsVerbund.voll(k)}</div>` : "");
+  }
+
+  static voll(k) {
+    const esc = PebsVerbund.esc;
+    const r = PebsVerbund.cache.get(k);
+    const v = r && r.voll;
+    if (!v) return `<div class="pebs-vb-klein">${r && r.vollFehler ? esc(r.vollFehler) : "Wird geladen …"}</div>`;
+    const gruppen = v.gruppen || [];
+    if (!gruppen.length) return `<div class="pebs-vb-klein">Nichts mehr gefunden.</div>`;
+    return gruppen.map((g) => `<div class="pebs-vb-gruppe"><div class="pebs-vb-gname">${g.icon ? `<ha-icon icon="${esc(g.icon)}"></ha-icon>` : ""}${esc(g.name || g.domain || "")}</div>`
+      + (g.treffer || []).map((t) => {
+        const stand = t.status_text ? `<span class="pebs-vb-stand${t.status && t.status !== "offen" ? " zu" : ""}">${esc(t.status_text)}</span>` : "";
+        const link = t.link && t.link.pfad ? `<a href="#" data-pebs-vb-link="${esc(t.link.pfad)}" title="Dort öffnen">Öffnen</a>` : "";
+        return `<div class="pebs-vb-treffer"><div class="pebs-vb-titel">${esc(t.titel || "")}${stand}${link}</div>${t.text ? `<div class="pebs-vb-text">${esc(t.text)}</div>` : ""}</div>`;
+      }).join("") + "</div>").join("");
+  }
+
+  // Kurzzeilen gesammelt holen: alle Einträge der Karte ohne frische Antwort mit einem Aufruf
+  static planen(karte, k) {
+    const r = PebsVerbund.cache.get(k);
+    if (r && (r.laedt || Date.now() - r.zeit < PebsVerbund.MERKEN_MS)) return;
+    PebsVerbund.wartend.add(k);
+    PebsVerbund.karteZuletzt = karte;
+    clearTimeout(PebsVerbund.uhr);
+    PebsVerbund.uhr = setTimeout(() => PebsVerbund.laden(), 80);
+  }
+
+  static async laden() {
+    const karte = PebsVerbund.karteZuletzt;
+    const hass = karte && karte._hass;
+    const keys = [...PebsVerbund.wartend].slice(0, 120);
+    PebsVerbund.wartend.clear();
+    if (!hass || typeof hass.callWS !== "function" || !keys.length) return;
+    const liste = keys.map((k) => ({ ref: k, ...PebsVerbund.eintraege.get(k) })).filter((e) => e.herkunft);
+    keys.forEach((k) => PebsVerbund.cache.set(k, { ...(PebsVerbund.cache.get(k) || {}), laedt: true, zeit: Date.now() }));
+    let antwort = null;
+    try {
+      const w = await hass.callWS({ type: "call_service", domain: "pebs_assistent", service: "zusammenhang", service_data: { eintraege: liste }, return_response: true });
+      antwort = (w && w.response && w.response.eintraege) || {};
+    } catch (x) {
+      antwort = {};
+    }
+    keys.forEach((k) => {
+      const alt = PebsVerbund.cache.get(k) || {};
+      PebsVerbund.cache.set(k, { ...alt, laedt: false, zeit: Date.now(), daten: antwort[k] || { anzahl: 0 }, voll: alt.voll && antwort[k] ? alt.voll : null });
+      PebsVerbund.zeichnen(k);
+    });
+  }
+
+  static async vollLaden(karte, k) {
+    const hass = karte && karte._hass;
+    const e = PebsVerbund.eintraege.get(k);
+    if (!hass || !e) return;
+    try {
+      const w = await hass.callWS({ type: "call_service", domain: "pebs_assistent", service: "zusammenhang", service_data: { eintraege: [{ ref: k, ...e }], voll: true }, return_response: true });
+      const d = w && w.response && w.response.eintraege && w.response.eintraege[k];
+      const alt = PebsVerbund.cache.get(k) || {};
+      PebsVerbund.cache.set(k, { ...alt, daten: d || alt.daten, voll: d || { gruppen: [] }, vollFehler: "", zeit: Date.now() });
+    } catch (x) {
+      const alt = PebsVerbund.cache.get(k) || {};
+      PebsVerbund.cache.set(k, { ...alt, vollFehler: `Nicht geladen: ${x.message || x}` });
+    }
+    PebsVerbund.zeichnen(k);
+  }
+
+  // nur die eigene Zeile neu zeichnen – in allen Karten, die sie zeigen
+  static zeichnen(k) {
+    for (const karte of PebsVerbund.karten) {
+      const w = karte.shadowRoot;
+      if (!w || typeof w.querySelectorAll !== "function") continue;
+      w.querySelectorAll(`[data-pebs-vb="${k}"]`).forEach((el) => { el.innerHTML = PebsVerbund.zeile(k); });
+    }
+  }
+
+  static binden(karte) {
+    PebsVerbund.karten.add(karte);
+    const w = karte.shadowRoot;
+    if (!w || typeof w.addEventListener !== "function") return;
+    if (!w.__pebsVbBlatt) {
+      try {
+        w.__pebsVbBlatt = new CSSStyleSheet();
+        w.__pebsVbBlatt.replaceSync(PebsVerbund.STIL);
+      } catch (x) {
+        w.__pebsVbBlatt = "ohne";
+      }
+    }
+    if (w.__pebsVbBlatt !== "ohne" && Array.isArray(w.adoptedStyleSheets) && !w.adoptedStyleSheets.includes(w.__pebsVbBlatt)) {
+      try {
+        w.adoptedStyleSheets = [...w.adoptedStyleSheets, w.__pebsVbBlatt];
+      } catch (x) {
+        /* ohne eigenen Stil */
+      }
+    }
+    if (w.__pebsVbAn) return;
+    w.__pebsVbAn = true;
+    const handeln = (ev) => {
+      const t = ev.target && ev.target.closest ? ev.target : null;
+      if (!t) return;
+      const link = t.closest("[data-pebs-vb-link]");
+      const auf = link ? null : t.closest("[data-pebs-vb-auf]");
+      if (!link && !auf) return;
+      if (ev.type === "keydown" && ev.key !== "Enter" && ev.key !== " ") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (link) {
+        PebsVerbund.navigieren(link.dataset.pebsVbLink);
+        return;
+      }
+      const k = auf.dataset.pebsVbAuf;
+      if (PebsVerbund.offen.has(k)) PebsVerbund.offen.delete(k);
+      else {
+        PebsVerbund.offen.add(k);
+        const r = PebsVerbund.cache.get(k);
+        if (!r || !r.voll) PebsVerbund.vollLaden(karte, k);
+      }
+      PebsVerbund.zeichnen(k);
+    };
+    w.addEventListener("click", handeln, true);
+    w.addEventListener("keydown", handeln, true);
+  }
+
+  static navigieren(pfad) {
+    if (!pfad) return;
+    window.history.pushState(null, "", pfad);
+    window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+  }
+
+  // nach einer eigenen Antwort (Erledigt, Ignorieren …): Kurzzeilen neu holen
+  static vergessen() {
+    PebsVerbund.cache.clear();
+  }
+
+  static esc(s) {
+    return String(s === null || s === undefined ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+}
+PebsVerbund.MERKEN_MS = 120000;
+PebsVerbund.eintraege = new Map(); // Schlüssel → { herkunft, id, schluessel, bezuege }
+PebsVerbund.cache = new Map(); // Schlüssel → { zeit, laedt, daten, voll, vollFehler }
+PebsVerbund.offen = new Set();
+PebsVerbund.wartend = new Set();
+PebsVerbund.karten = new Set();
+PebsVerbund.karteZuletzt = null;
+PebsVerbund.uhr = null;
+PebsVerbund.STIL = `.pebs-vb { margin:6px 0 0; font-size:.85rem; line-height:1.35; }
+  .pebs-vb:empty { display:none; }
+  .pebs-vb .pebs-vb-kopf { display:flex; align-items:flex-start; gap:6px; padding:5px 8px; border-radius:8px; cursor:pointer;
+    border:1px dashed var(--divider-color, #ddd); color:var(--secondary-text-color, #727272); -webkit-user-select:none; user-select:none; }
+  .pebs-vb .pebs-vb-kopf:hover { background:rgba(var(--rgb-primary-color, 3, 169, 244), .06); }
+  .pebs-vb .pebs-vb-kopf:focus-visible { outline:2px solid var(--primary-color, #03a9f4); outline-offset:1px; }
+  .pebs-vb .pebs-vb-kopf b { color:var(--primary-text-color, #212121); font-weight:600; }
+  .pebs-vb .pebs-vb-kopf > span { flex:1; min-width:0; overflow-wrap:anywhere; }
+  .pebs-vb ha-icon { --mdc-icon-size:16px; width:16px; height:16px; display:inline-flex; flex:none; margin:1px 0 0; }
+  .pebs-vb .pebs-vb-kopf > ha-icon:first-child { color:var(--primary-color, #03a9f4); }
+  .pebs-vb .pebs-vb-erledigt { display:flex; align-items:center; gap:6px; margin:4px 2px 0; color:var(--success-color, #43a047); font-size:.82rem; }
+  .pebs-vb .pebs-vb-inhalt { margin:4px 0 0 10px; padding-left:10px; border-left:2px solid var(--divider-color, #ddd); display:flex; flex-direction:column; gap:8px; }
+  .pebs-vb .pebs-vb-gname { display:flex; align-items:center; gap:5px; font-weight:600; font-size:.8rem; color:var(--secondary-text-color, #727272);
+    text-transform:none; margin-bottom:2px; }
+  .pebs-vb .pebs-vb-treffer { padding:3px 0; }
+  .pebs-vb .pebs-vb-titel { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px; color:var(--primary-text-color, #212121); overflow-wrap:anywhere; }
+  .pebs-vb .pebs-vb-titel a { color:var(--primary-color, #03a9f4); text-decoration:none; font-size:.8rem; cursor:pointer; }
+  .pebs-vb .pebs-vb-text { font-size:.8rem; color:var(--secondary-text-color, #727272); white-space:pre-line; overflow-wrap:anywhere; }
+  .pebs-vb .pebs-vb-stand { font-size:.72rem; padding:0 6px; border-radius:8px; border:1px solid var(--warning-color, #ffa600); color:var(--warning-color, #ffa600); }
+  .pebs-vb .pebs-vb-stand.zu { border-color:var(--success-color, #43a047); color:var(--success-color, #43a047); }
+  .pebs-vb .pebs-vb-klein { font-size:.8rem; color:var(--secondary-text-color, #727272); }
+  @media print { .pebs-vb { display:none !important; } }`;
+// ------------------------------------------------------------------ Ende „Verbund“
+
 class PebsKKLeistungenKarte extends HTMLElement {
   // Rückmeldung beim Speichern (Knopf blinkt, dann ✓ oder ✗)
   get _sp() {
@@ -2509,6 +2733,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
 
   _hilfeAllgemein() {
     return this._hilfe("allgemein", "Wichtig zu wissen", [
+      "<b>Dazu in anderen Integrationen (peBs-Verbund, neu in 1.13):</b> Unter jedem Hinweis und jedem Dokument steht zugeklappt, was die anderen peBs-Integrationen dazu wissen – Claude-Fragen und Aufgaben, die über „Claude fragen“ bzw. „Als Aufgabe“ daraus entstanden sind (mit Stand), und bei Dokumenten aus Paperless das Dokument im peBs Assistenten samt dem, was andere Integrationen dazu kennen. Weitergegeben wird dafür nur die Paperless-Kennung – keine Namen, Diagnosen oder Medikamente.",
       "<b>Sachliche Auswertung</b> der Abrechnungsdaten der Krankenkasse – keine ärztliche Beratung. Diagnosen stammen aus der Abrechnung der Praxen und können ungenau sein; maßgeblich sind Arzt, Apotheke und Kasse.",
       `Die Leistungsauskunft gibt es als PDF in der ePA-App der Kasse; sie wird einmal im Jahr aktualisiert und reicht bis zu 10 Jahre zurück. ${this._assistentDa() ? "Über „Hochladen“ (peBs Assistent)" : "Hier"} hochladen, in Paperless oder im Drive-Ordner ablegen oder ans verbundene Postfach schicken – „Aktualisieren“ durchsucht alle Quellen.`,
       "Mehrere Auskünfte werden zusammengeführt und doppelte Zeilen entfernt; für jeden Tag zählt die beste Auskunft. Erkannt werden auch Patientenquittung, Medikationsliste, Krankmeldungen und Schreiben der Kasse.",
@@ -3222,7 +3447,14 @@ class PebsKKLeistungenKarte extends HTMLElement {
     const art = { info: "info", pruefen: "pruefen", warnung: "warnung" }[h.art] || "info";
     const wg = PebsWeitergeben.knoepfe(this, { id: `hinweis:${h.id || h.titel}`, titel: h.titel, text: h.text || "", dom: ".hinweis-box", quelle: HERKUNFT, tags: ["Gesundheit"] });
     const zu = h.tab ? `<button class="link" data-aktion="gehe" data-tab="${esc(h.tab)}"${h.jahr ? ` data-jahr="${esc(h.jahr)}"` : ""}><ha-icon icon="mdi:arrow-right"></ha-icon> Reiter „${esc((TABS.find((x) => x[0] === h.tab) || [])[1] || h.tab)}“ öffnen</button>` : "";
-    return `<div class="hinweis-box ${art}"><ha-icon icon="${esc(h.icon || "mdi:information-outline")}"></ha-icon><div><b>${esc(h.titel)}</b><p>${esc(h.text)}</p>${zu}${h.quelle ? this._quelle(h.quelle) : ""}${wg}</div></div>`;
+    return `<div class="hinweis-box ${art}"><ha-icon icon="${esc(h.icon || "mdi:information-outline")}"></ha-icon><div><b>${esc(h.titel)}</b><p>${esc(h.text)}</p>${zu}${h.quelle ? this._quelle(h.quelle) : ""}${wg}${this._verbundHtml(`hinweis:${h.id || h.titel}`)}</div></div>`;
+  }
+
+  // ab 1.13.0 (peBs-Verbund): „Dazu in anderen Integrationen“ – Claude-Fragen und Aufgaben aus „Weitergeben“ (gleicher
+  // Schlüssel) und bei Dokumenten aus Paperless, was die anderen peBs-Integrationen zum selben Dokument wissen
+  _verbundHtml(id, bezuege = []) {
+    const schluessel = PebsWeitergeben.schluessel({ quelle: HERKUNFT, id });
+    return PebsVerbund.html(this, { herkunft: DOMAIN, id, schluessel, bezuege });
   }
 
   // Weitergeben (Kopieren, Teilen, Als Aufgabe, Claude fragen) für einen aufgeklappten Eintrag – Text aus der Anzeige
@@ -4162,6 +4394,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
           <div class="klein">${[x.zeilen ? `${mz(x.zeilen, "Leistung", "Leistungen")}${bereiche ? ` (${bereiche})` : ""}` : "", x.krankmeldungen ? mz(x.krankmeldungen, "Krankmeldung", "Krankmeldungen") : "", x.unsicher ? `${x.unsicher} unsicher gelesen` : "", x.weg === "text" ? "aus dem Text gelesen" : ""].filter(Boolean).join(" · ")}</div>
           ${(x.hinweise || []).map((h) => `<div class="klein warn">${esc(h)}</div>`).join("")}
           ${this._eintragWg(`dok:${x.key}`, `Dokument: ${x.titel}`, ".dok", true)}
+          ${this._verbundHtml(`dok:${x.key}`, String(x.key || "").startsWith("paperless:") ? [x.key] : [])}
           <div class="dok-aktionen">${oeffnen}
             <span class="dok-person"><select data-dokperson="${esc(x.key)}"><option value="">Person: automatisch</option>${this._aktivePersonen.map((p) => `<option value="${esc(p.key)}" ${x.manuell_zugeordnet && x.person === p.key ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select><button class="link" data-aktion="dok-person" data-dok="${esc(x.key)}">zuordnen</button>${!x.manuell_zugeordnet && x.person ? ` <span class="klein">erkannt: ${esc(this._personName(x.person))}</span>` : ""}</span>
             ${x.quelle === "datei" && e.paperless ? `<button class="link" data-aktion="an-paperless" data-dok="${esc(x.key)}"><ha-icon icon="mdi:send-outline"></ha-icon> an Paperless</button>` : ""}
