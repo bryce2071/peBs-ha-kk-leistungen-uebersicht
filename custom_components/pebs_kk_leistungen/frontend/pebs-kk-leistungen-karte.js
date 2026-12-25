@@ -5,7 +5,7 @@
  * Tooltip und Tabellenansicht zu jedem Diagramm.
  * Optionen: tab (Start-Reiter), person (Schlüssel oder person.xyz), titel.
  */
-const VERSION = "1.14.1";
+const VERSION = "1.14.2";
 const DOMAIN = "pebs_kk_leistungen";
 const HERKUNFT = "peBs Krankenkassenleistungen";
 const STATUS_SENSOR = "sensor.pebs_kk_status";
@@ -2832,6 +2832,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
 
   _hilfeAllgemein() {
     return this._hilfe("allgemein", "Wichtig zu wissen", [
+      "<b>Nach einem Neustart (neu in 1.14.2):</b> Neu eingelesen wird erst, wenn Home Assistant fertig gestartet ist – ein paar Minuten danach ist alles aktuell. So hält das Einlesen den Start nicht auf.",
       "<b>Hinweise abhaken (neu in 1.14):</b> Jeder Hinweis hat dieselben Antworten wie „Zu tun“ im peBs Assistenten: links der Kreis zum Abhaken (erledigt), darunter die Auswahl mit „zu prüfen“, „zu klären“, „wartet auf Antwort“, „später …“ (bis zu einem Tag zurückstellen) und den Abschlüssen „erledigt“, „nichts zu tun“, „nein – mache ich nicht“ und „ignoriert“. Nach jeder Änderung steht oben eine Meldung mit <b>Rückgängig</b>. Abgeschlossene Hinweise stehen zugeklappt unter „Erledigt“, zurückgestellte unter „Zurückgestellt“ – ab dem Tag wieder oben, mit „wieder da“. Ändert sich die Sache (neue Leistungsauskunft, ein Krankheitsfall geht über 6 Wochen, ein neues Jahr), kommt ein neuer Hinweis, auch wenn der alte abgehakt ist.",
       "<b>Claude hakt mit ab (neu in 1.14):</b> Fragst du Claude zu einem offenen Hinweis und schreibst, dass es für dich erledigt oder in Ordnung ist, hakt Claude ihn selbst ab – unter der Antwort steht, was abgehakt wurde, mit „Rückgängig“; der Hinweis trägt dann „erledigt · von Claude“. Hakst du einen Hinweis ab (oder öffnest ihn wieder), schließen Claude-Fragen und Aufgaben aus „Als Aufgabe“ zu diesem Hinweis mit (bzw. sind wieder offen). An den peBs Assistenten geht dafür nur eine Prüfsumme mit dem Stand – keine Namen, Diagnosen, Medikamente oder Daten.",
       "<b>Details unter Hinweisen (neu in 1.14):</b> Wo es etwas dazu gibt, steht unter dem Hinweis zugeklappt „Details: …“: die Dokumente (Leistungsauskunft zum Datenstand, Krankmeldungen eines langen Krankheitsfalls, Patientenquittungen des Jahres) mit <b>Dokument anzeigen</b> direkt im Hinweis (Seiten, Zoom, „Öffnen“ in neuem Fenster – angezeigt mit dem Programm des peBs Assistenten), Buchungen aus peBs Kontoauszüge (Erstattung oder Krankengeld der Kasse, Vorauszahlung, Zahlungen an Apotheken – mit Link dorthin) und offene Rechnungen aus „Zu überweisen“ im peBs Assistenten, die nach Gesundheit klingen. Die Buchungen holt die Karte erst beim Aufklappen; dabei verlässt nichts Home Assistant.",

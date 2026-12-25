@@ -96,3 +96,9 @@
   Hilfe: „Wichtig zu wissen“ und „So funktioniert's“ (Übersicht). Tests: `tests/test_hinweise.py`,
   `test_hinweis_*`/`test_claude_hakt_hinweis_ab`/`test_dokument_ansehen` (koordinator).
 
+## Zeitgeber erst nach dem Start (ab 1.14.2, gemeinsamer Baustein)
+
+- `nach_start.py` ist in allen peBs-Integrationen gleich (Änderungen überall mitziehen): `async_call_later` und
+  `async_track_time_interval` von dort statt aus `homeassistant.helpers.event` nehmen – `tests/test_nach_start.py`
+  prüft das. Die Zeit läuft erst ab dem fertigen Start. Grund: Home Assistant wartet am Ende des Starts auf alle
+  angemeldeten Aufgaben, höchstens 5 Minuten; das Einlesen hielt den Start so lange auf.

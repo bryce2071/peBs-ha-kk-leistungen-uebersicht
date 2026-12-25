@@ -15,6 +15,9 @@ Synology Drive (WebDAV), mailbox (IMAP). German user interface. Not medical advi
 > Sachliche Auswertung der Abrechnungsdaten mit Quellen – **keine ärztliche Beratung**. Diagnosen stammen aus der
 > Abrechnung der Praxen und können ungenau sein; maßgeblich sind Arzt, Apotheke und Kasse.
 
+> **Start von Home Assistant (ab 1.14.2):** Neu eingelesen wird erst, wenn Home Assistant fertig gestartet ist – so hält das
+> Einlesen den Start nicht auf. Ein paar Minuten danach ist alles aktuell.
+
 ## Funktionen
 
 - **Hochladen über [peBs Assistent](https://github.com/bryce2071/peBs-Assistent)** (falls eingerichtet): „Hochladen“,

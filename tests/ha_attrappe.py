@@ -128,6 +128,7 @@ def installieren() -> None:
            async_dispatcher_connect=async_dispatcher_connect)
     _modul("homeassistant.helpers.entity_platform", AddConfigEntryEntitiesCallback=Any)
     _modul("homeassistant.components.calendar", CalendarEntity=CalendarEntity, CalendarEvent=CalendarEvent)
+    _modul("homeassistant.helpers.start", async_at_started=lambda hass, aktion: (aktion(hass), lambda: None)[1])
     _modul("homeassistant.helpers.event", async_call_later=_abmelden, async_track_time_interval=_abmelden)
     _modul("homeassistant.helpers.storage", Store=Store)
     _modul("homeassistant.helpers.aiohttp_client", async_get_clientsession=lambda hass, **k: None)
