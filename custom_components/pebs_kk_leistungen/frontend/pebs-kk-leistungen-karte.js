@@ -5,7 +5,7 @@
  * Tooltip und Tabellenansicht zu jedem Diagramm.
  * Optionen: tab (Start-Reiter), person (Schlüssel oder person.xyz), titel.
  */
-const VERSION = "1.14.2";
+const VERSION = "1.14.3";
 const DOMAIN = "pebs_kk_leistungen";
 const HERKUNFT = "peBs Krankenkassenleistungen";
 const STATUS_SENSOR = "sensor.pebs_kk_status";
@@ -929,6 +929,62 @@ PebsAktualisieren.STIL = `
   }
 `;
 // ------------------------------------------------------------------ Ende „Animierter Aktualisieren-Knopf“
+
+// ------------------------------------------------------------------ Suchfeld bleibt beim Tippen stehen
+// Mit innerHTML verlor ein Suchfeld nach jedem Buchstaben den Cursor (die Tastatur schloss sich). Deshalb:
+// einsetzen() lässt das Suchfeld, in das gerade getippt wird, samt seinen Vorfahren stehen und ersetzt nur alles daneben
+// (passt der Aufbau nicht, wie bisher alles). setzen() wählt ein neu gezeichnetes Feld wieder aus – notfalls einen
+// Schritt später, denn die neue ha-card zeigt ihren Inhalt erst, wenn Lit gezeichnet hat; vorher wirkt focus() nicht.
+class PebsFeld {
+  static einsetzen(w, html, sel) {
+    const feld = sel ? w.activeElement : null;
+    let vorlage = null;
+    let neu = null;
+    if (feld?.localName === "input" && feld.type === "search" && feld.matches(sel)) {
+      vorlage = document.createElement("template");
+      vorlage.innerHTML = html;
+      neu = vorlage.content.querySelector(sel);
+    }
+    const kette = (el, wurzel) => { const k = []; for (let n = el; n && n !== wurzel; n = n.parentNode) k.unshift(n); return k; };
+    const alt = neu ? kette(feld, w) : [];
+    const ziel = neu ? kette(neu, vorlage.content) : [];
+    if (!alt.length || alt.length !== ziel.length || alt.some((n, i) => n.localName !== ziel[i].localName)) {
+      w.innerHTML = html;
+      return;
+    }
+    let eltern = w;
+    let neueEltern = vorlage.content;
+    alt.forEach((bleibt, i) => {
+      const ersatz = ziel[i];
+      for (const n of [...eltern.childNodes]) if (n !== bleibt) n.remove();
+      const kinder = [...neueEltern.childNodes];
+      const stelle = kinder.indexOf(ersatz);
+      for (const n of kinder.slice(0, stelle)) eltern.insertBefore(n, bleibt);
+      for (const n of kinder.slice(stelle + 1)) eltern.appendChild(n);
+      // Merkmale übernehmen; das Feld selbst bleibt, wie es ist, und eigene Elemente wie ha-card behalten ihre
+      if (bleibt !== feld) {
+        if (!bleibt.localName.includes("-")) for (const a of [...bleibt.attributes]) if (!ersatz.hasAttribute(a.name)) bleibt.removeAttribute(a.name);
+        for (const a of [...ersatz.attributes]) if (bleibt.getAttribute(a.name) !== a.value) bleibt.setAttribute(a.name, a.value);
+      }
+      eltern = bleibt;
+      neueEltern = ersatz;
+    });
+  }
+
+  static setzen(w, el, a = null, b = a) {
+    if (!el || w.activeElement === el) return;
+    const versuch = () => {
+      el.focus({ preventScroll: true });
+      if (w.activeElement !== el) return false;
+      try { if (a !== null && a !== undefined) el.setSelectionRange(a, b); } catch (_e) { /* nicht jedes Feld */ }
+      return true;
+    };
+    if (versuch()) return;
+    Promise.resolve(w.querySelector("ha-card")?.updateComplete).then(() => {
+      if (el.isConnected && !w.activeElement) versuch();
+    });
+  }
+}
 
 // ------------------------------------------------------------------ ✕ zum Leeren (gleich in allen peBs-Karten)
 // Jedes Eingabe- und Suchfeld (Text, Zahl, Suche, E-Mail, Telefon, Passwort, mehrzeilig) zeigt rechts ein ✕, sobald etwas
@@ -2785,7 +2841,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
     const zustand = status?.state || d?.status?.zustand || "–";
     const meldungen = status?.attributes?.meldungen || d?.status?.meldungen || [];
     const kpi = d?.auswertung?.alle?.kpi || {};
-    this.shadowRoot.innerHTML = `
+    PebsFeld.einsetzen(this.shadowRoot, `
       <style>${this._css()}</style>
       <ha-card>
         <div class="kopf">
@@ -2805,7 +2861,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
         <div class="inhalt">${d && !this._fehler ? this._hilfeTab(this._tab) : ""}${inhalt}</div>
         <div class="tooltip" hidden></div>
         <div class="fuss">Sachliche Auswertung der Kassendaten mit Quellen – keine ärztliche Beratung. Diagnosen stammen aus der Abrechnung und können ungenau sein. · v${VERSION}</div>
-      </ha-card>`;
+      </ha-card>`, fokus ? `[data-fokus="${CSS.escape(fokus.id)}"]` : "");
     this._verdrahten();
     this._meldungZeigen();
     this._dokEinsetzen();
@@ -2948,8 +3004,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
     if (!f) return;
     const el = this.shadowRoot.querySelector(`[data-fokus="${CSS.escape(f.id)}"]`);
     if (!el) return;
-    el.focus();
-    try { if (f.start !== null && f.start !== undefined) el.setSelectionRange(f.start, f.ende); } catch (e) { /* Feldart ohne Auswahl */ }
+    PebsFeld.setzen(this.shadowRoot, el, f.start, f.ende);
   }
 
   _willkommen() {
@@ -2977,13 +3032,16 @@ class PebsKKLeistungenKarte extends HTMLElement {
     root.querySelectorAll("select.st-wahl[data-hinweis]").forEach((el) => el.addEventListener("change", () => this._hStatusWahl(el)));
     root.querySelectorAll('input[name="h-spaeter-datum"]').forEach((el) => ["input", "change"].forEach((art) => el.addEventListener(art, () => { if (this._hSpaeter) this._hSpaeter.tag = el.value; })));
     root.querySelectorAll("[data-filter]").forEach((s) => {
+      if (s._verdrahtet) return; // Suchfeld, das beim Neuzeichnen stehen blieb (PebsFeld)
+      s._verdrahtet = true;
       const [gruppe, feld] = s.dataset.filter.split(".");
       const setzen = () => { this[gruppe][feld] = s.type === "checkbox" ? s.checked : s.value; if (gruppe === "_filter" && feld !== "seiten") this._filter.seiten = 1; this._render(); };
       if (s.tagName === "INPUT" && s.type !== "checkbox") s.addEventListener("input", () => { clearTimeout(this._ft); this._ft = setTimeout(setzen, 350); });
       else s.addEventListener("change", setzen);
     });
     const suche = root.querySelector("input.suche");
-    if (suche) {
+    if (suche && !suche._verdrahtet) {
+      suche._verdrahtet = true;
       suche.addEventListener("input", () => {
         clearTimeout(this._st);
         this._st = setTimeout(() => {
@@ -3499,7 +3557,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
     if (km.length) gruppen.push(["Krankmeldungen", km.length, km.slice(0, 6).map((k) => `<button class="treffer" data-aktion="gehe" data-tab="krankmeldungen" data-leeren="1"><span class="t-datum">${zeitraum(k.von, k.bis)}</span><span>${tage(k.tage)}</span><span class="klein">${esc((k.diagnosen || []).map((d) => d.icd).join(", "))}</span></button>`).join("")]);
     const komm = this._komm().filter((c) => this._treffer(norm([c.betreff, c.notiz, c.auszug, c.von, this._d.wissen?.gruende?.[c.grund], datum(c.datum)].join(" ")), q));
     if (komm.length) gruppen.push(["Kommunikation", komm.length, komm.slice(0, 6).map((c) => `<button class="treffer" data-aktion="gehe" data-tab="kommunikation" data-id="c:${esc(c.id)}" data-leeren="1"><span class="t-datum">${datum(c.datum)}</span><span>${esc(c.betreff)}</span></button>`).join("")]);
-    const dok = this._doks().filter((x) => this._treffer(norm([x.titel, x.art_name, datum(x.datenstand)].join(" ")), q));
+    const dok = this._dokListe().filter((x) => this._treffer(norm([x.titel, x.art_name, datum(x.datenstand)].join(" ")), q));
     if (dok.length) gruppen.push(["Dokumente", dok.length, dok.slice(0, 4).map((x) => `<button class="treffer" data-aktion="gehe" data-tab="dokumente" data-leeren="1"><span>${esc(x.titel)}</span><span class="klein">${esc(x.art_name)}</span></button>`).join("")]);
     if (!gruppen.length) return `<div class="klein">Nichts gefunden für „${esc(this._suche)}“.</div>`;
     return `<div class="such-gruppen">${gruppen.map(([t, n, html]) => `<div class="such-gruppe"><div class="sg-kopf">${esc(t)} <span class="klein">${n}</span></div>${html}</div>`).join("")}</div>`;
@@ -3517,7 +3575,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
     return this._person === "alle" ? k : k.filter((c) => !c.person || c.person === this._person);
   }
 
-  _doks() {
+  _dokListe() {
     const d = this._d?.dokumente || [];
     return this._person === "alle" ? d : d.filter((x) => !x.person || x.person === this._person);
   }
@@ -4852,7 +4910,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
     const d = this._d || {};
     const e = d.einstellungen || {};
     const quellen = (d.status || {}).quellen || {};
-    const doks = this._doks();
+    const doks = this._dokListe();
     const quelleZeile = (name, q, icon) => {
       if (!q) return "";
       const z = q.zustand || "–";
