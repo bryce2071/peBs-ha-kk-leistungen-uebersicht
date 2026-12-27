@@ -135,3 +135,13 @@
 ## Home-Assistant-Schnittstellen
 
 - **Geräte entfernen:** `dreg.async_remove_device(id)`; `remove_config_entry_id` entfällt mit Home Assistant 2027.8.
+
+## Aktualisieren-Knopf und „Zuletzt aktualisiert“ (feste Regel für alle peBs-Karten, 27.12.2026)
+
+- Jeder Knopf, der Daten neu holt, nutzt den gemeinsamen Baustein `PebsAktualisieren` (Attribut `data-pebs-ak`, unverändert
+  aus den anderen Karten): Solange es läuft, dreht sich das ⟳; danach kurz ✓ (grün) oder rot mit dem Grund. Holt die
+  Integration von selbst Daten, setzt die Karte `data-pebs-ak="laeuft"`.
+- Beim Knopf steht immer `pebsStand(zeit)`: „Zuletzt aktualisiert: TT.MM.JJJJ, HH:MM Uhr“ – mit Datum, nicht „Stand“,
+  „heute“ oder „vor 5 Min.“. `zeit` ist der letzte gelungene Abruf der Integration; lädt der Knopf nur die Ansicht neu,
+  der Zeitpunkt dieses Ladens. Nach dem Aktualisieren muss dort die neue Zeit stehen.
+- `pebsStand` steht direkt hinter `PebsAktualisieren` und ist in allen peBs-Karten gleich.

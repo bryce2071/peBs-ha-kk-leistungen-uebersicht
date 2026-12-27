@@ -5,7 +5,7 @@
  * Tooltip und Tabellenansicht zu jedem Diagramm.
  * Optionen: tab (Start-Reiter), person (Schlüssel oder person.xyz), titel.
  */
-const VERSION = "1.16.1";
+const VERSION = "1.17.0";
 const DOMAIN = "pebs_kk_leistungen";
 const HERKUNFT = "peBs Krankenkassenleistungen";
 const STATUS_SENSOR = "sensor.pebs_kk_status";
@@ -945,6 +945,16 @@ PebsAktualisieren.STIL = `
     .pebs-ak-laeuft::after, .pebs-ak-laeuft.pebs-ak-rund, .pebs-ak-ok .pebs-ak-ikon, .pebs-ak-fehler { animation:none; }
   }
 `;
+
+// ------------------------------------------------------------------ Zeile „Zuletzt aktualisiert“ (gleich in allen peBs-Karten)
+// Steht neben jedem Aktualisieren-Knopf: immer mit Datum und Uhrzeit, z. B. „Zuletzt aktualisiert: 27.12.2026, 17:13 Uhr“.
+// zeit: ISO-Text, Millisekunden oder leer (dann „noch nie“). Reiner Text ohne HTML.
+const pebsStand = (zeit) => {
+  const d = new Date(typeof zeit === "string" ? zeit.trim().replace(/^(\d{4}-\d{2}-\d{2}) (?=\d)/, "$1T") : zeit || NaN);
+  if (Number.isNaN(d.getTime())) return "Zuletzt aktualisiert: noch nie";
+  const z = (n) => String(n).padStart(2, "0");
+  return `Zuletzt aktualisiert: ${z(d.getDate())}.${z(d.getMonth() + 1)}.${d.getFullYear()}, ${z(d.getHours())}:${z(d.getMinutes())} Uhr`;
+};
 // ------------------------------------------------------------------ Ende „Animierter Aktualisieren-Knopf“
 
 // ------------------------------------------------------------------ Suchfeld bleibt beim Tippen stehen
@@ -2882,7 +2892,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
       <ha-card>
         <div class="kopf">
           <div class="kopf-text"><div class="titel">${esc(this._config?.titel || "Krankenkassenleistungen")}</div>
-            <div class="unter">${esc(d?.kasse || "")}${kpi.datenstand ? ` · Datenstand ${datum(kpi.datenstand)}` : ""} · ${zustand === "holt" ? "sucht neue Dokumente …" : `aktualisiert ${esc(d?.stand ? datum(d.stand) + " " + String(d.stand).slice(11, 16) : "–")}`}${meldungen.length ? ` · <span class="warn" title="${esc(meldungen.join("\n"))}">${esc(meldungen.length)} Meldung${meldungen.length > 1 ? "en" : ""}</span>` : ""}</div></div>
+            <div class="unter">${esc(d?.kasse || "")}${kpi.datenstand ? ` · Datenstand ${datum(kpi.datenstand)}` : ""} · ${zustand === "holt" ? "sucht neue Dokumente …" : pebsStand(d?.stand)}${meldungen.length ? ` · <span class="warn" title="${esc(meldungen.join("\n"))}">${esc(meldungen.length)} Meldung${meldungen.length > 1 ? "en" : ""}</span>` : ""}</div></div>
           <div class="knoepfe">
             <button class="knopf flach" data-aktion="zu-hochladen" title="Leistungsauskunft oder Krankmeldung hochladen"><ha-icon icon="mdi:upload"></ha-icon><span class="breit">Hochladen</span></button>
             <button class="knopf" data-aktion="aktualisieren" data-pebs-ak${zustand === "holt" ? '="laeuft"' : ""} title="Ordner, Paperless, Synology Drive und Mails neu durchsuchen"><ha-icon icon="mdi:refresh"></ha-icon><span class="breit">Aktualisieren</span></button>
@@ -2942,6 +2952,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
       "<b>Speichern:</b> Der gedrückte Knopf (Speichern, Anlegen) blinkt „Wird gespeichert …“ und zeigt danach „✓ Gespeichert“ – klappt es nicht, steht dort rot „✗ Nicht gespeichert“ mit dem Grund darunter. Klappt das Eingabefeld nach dem Speichern zu, steht der Stand an seiner Überschrift.",
       "<b>Markieren und kopieren:</b> Texte und Zahlen lange antippen (Handy, Tablet) oder mit der Maus ziehen bzw. doppelt klicken – dann wie gewohnt kopieren. Solange etwas markiert ist, aktualisiert sich die Karte nicht, damit die Markierung bleibt; danach holt sie es nach. In Diagrammen zeigt ein Tipp auf einen Balken, Punkt oder ein Stück die Werte in einem Zettel: Er bleibt stehen, bis du daneben tippst, lässt sich markieren und hat „Kopieren“ für alles.",
       "<b>✕ zum Leeren:</b> Steht in einem Such- oder Eingabefeld etwas, zeigt es rechts ein ✕ – in Suchfeldern immer, in den anderen Feldern, während du darin schreibst (am Rechner auch beim Darüberfahren). Ein Tipp darauf leert das Feld; ein Suchfeld leert sich, ohne dass die Tastatur aufgeht. Strg+Z holt den Text gleich danach zurück. Datum und Uhrzeit haben kein ✕.",
+      "<b>Zuletzt aktualisiert (neu in 1.17):</b> Beim ⟳ steht immer mit Datum und Uhrzeit, wann die Daten zuletzt geholt wurden. Drückst du darauf, dreht es sich, bis es fertig ist – danach steht dort die neue Zeit.",
       "<b>Aktualisieren:</b> Drückst du oben „Aktualisieren“ (oder „Quellen jetzt durchsuchen“), dreht sich das ⟳ und ein Lichtstreifen läuft über den Knopf („Wird aktualisiert …“), bis Ordner, Paperless, Synology Drive und Mails durchsucht sind. Danach steht dort kurz „Aktualisiert“ mit ✓ (grün) – klappt es nicht, „Nicht aktualisiert“ (rot) mit dem Grund darunter. Sucht die Integration gerade von selbst nach neuen Dokumenten, dreht sich der Knopf ebenfalls.",
       "<b>Weitergeben und fragen:</b> Unter jedem Hinweis, jeder aufgeklappten Erkrankung, jedem Medikament und jeder Praxis sowie unter jeder Krankmeldung, jedem Eintrag der Kommunikation und jedem Dokument stehen <b>Kopieren</b>, <b>Teilen</b>, <b>Als Aufgabe</b> und <b>Claude fragen</b>. Kopiert und geteilt wird, was dort zu sehen ist; Teilen schickt es an eine App (in der Android-App von Home Assistant „Teilen mit …“, dort „Nur einmal“ wählen), Als Aufgabe öffnet das Formular von peBs Familienaufgaben vorausgefüllt (Tag #Gesundheit, danach steht dort „Als Aufgabe angelegt: …“ mit Link – auf jedem Gerät, erledigte mit „erledigt“ dahinter), Claude fragen schickt die Frage samt Text an den peBs Assistenten – die Antwort steht darunter. Gesundheitsdaten verlassen Home Assistant dabei nur, wenn du teilst oder fragst. Unter der letzten Antwort von Claude steht <b>Antworten</b> (neu in 1.12): Das Feld öffnet sich genau dort, und Claude sieht beim Antworten seine Antwort davor.",
       "<b>Ansicht bleibt stehen (neu in 1.11):</b> Was du antippst, bleibt an seiner Stelle auf dem Bildschirm – auch wenn die Karte neu zeichnet oder kurz lädt. Verschwindet es (etwa weil es erledigt ist), rückt das Nächste an seinen Platz. Aufgeklapptes rollt nur so weit ins Bild, dass sein Anfang zu sehen ist – nie mehr von selbst ganz nach oben. Sobald du selbst rollst, hält die Karte nichts mehr fest.",
