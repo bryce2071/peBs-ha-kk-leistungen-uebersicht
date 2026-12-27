@@ -5,7 +5,7 @@
  * Tooltip und Tabellenansicht zu jedem Diagramm.
  * Optionen: tab (Start-Reiter), person (Schlüssel oder person.xyz), titel.
  */
-const VERSION = "1.17.0";
+const VERSION = "1.18.0";
 const DOMAIN = "pebs_kk_leistungen";
 const HERKUNFT = "peBs Krankenkassenleistungen";
 const STATUS_SENSOR = "sensor.pebs_kk_status";
@@ -2226,6 +2226,7 @@ class PebsWeitergeben {
           kontext: PebsWeitergeben.kuerzen([e.titel, e.text].filter(Boolean).join("\n\n"), 4000), text, wann,
           ...(stunden ? { stunden: Number(stunden) } : {}), pfad: `${window.location.pathname}${window.location.search}`.slice(0, 300),
           ...(f.auf ? { antwort_auf: f.auf } : {}), ...(e.erledigen ? { erledigen: e.erledigen } : {}),
+          ...(PebsWeitergeben.reiterVon(karte) ? { reiter: PebsWeitergeben.reiterVon(karte) } : {}),
         },
       });
       const a = (r && r.response) || {};
@@ -2239,6 +2240,77 @@ class PebsWeitergeben {
     } finally {
       el.disabled = false;
     }
+  }
+
+  // ---- Fragen an Claude zählen (orange Zahl am Eintrag, am Bereich und am Reiter)
+
+  static reiterVon(karte) {
+    try {
+      const r = karte && typeof karte.pebsReiter === "function" ? karte.pebsReiter() : "";
+      const t = String(r || "").trim();
+      return /^[^\s<>"'`\\/?#&]{1,40}$/.test(t) ? t : "";
+    } catch (x) {
+      return "";
+    }
+  }
+
+  static claudeWerte(karte) {
+    const h = karte && karte._hass;
+    const st = h && h.states && h.states[PebsWeitergeben.CLAUDE_SENSOR];
+    return (st && st.attributes) || {};
+  }
+
+  static claudeOffen(karte, ...eintraege) {
+    const s = PebsWeitergeben.claudeWerte(karte).claude_schluessel;
+    if (!s || typeof s !== "object") return 0;
+    return eintraege.flat(4).filter(Boolean).reduce((n, e) => {
+      const k = typeof e === "string" ? e : PebsWeitergeben.schluessel(e);
+      return n + (Number(s[k]) || 0);
+    }, 0);
+  }
+
+  static claudeAnzahl(karte, quelle, ...ids) {
+    return PebsWeitergeben.claudeOffen(karte, ids.flat(4).filter((id) => id !== undefined && id !== null && id !== "").map((id) => ({ id: String(id), quelle })));
+  }
+
+  static claudeJeReiter(karte, quelle, reiter = [], rest = reiter[0]) {
+    const r = PebsWeitergeben.claudeWerte(karte).claude_reiter;
+    const q = r && typeof r === "object" && r[quelle] && typeof r[quelle] === "object" ? r[quelle] : {};
+    const aus = {};
+    reiter.forEach((x) => { aus[x] = 0; });
+    Object.entries(q).forEach(([x, n]) => {
+      const ziel = Object.prototype.hasOwnProperty.call(aus, x) ? x : rest;
+      if (ziel !== undefined) aus[ziel] = (aus[ziel] || 0) + (Number(n) || 0);
+    });
+    return aus;
+  }
+
+  static claudeReiter(karte, quelle, reiter) {
+    const r = PebsWeitergeben.claudeWerte(karte).claude_reiter;
+    const q = r && typeof r === "object" ? r[quelle] : null;
+    if (!q || typeof q !== "object") return 0;
+    if (reiter === undefined || reiter === null) return Object.values(q).reduce((n, x) => n + (Number(x) || 0), 0);
+    return Number(q[String(reiter)]) || 0;
+  }
+
+  static claudeZahl(karte, n, opt = {}) {
+    const z = Number(n) || 0;
+    if (z <= 0) return "";
+    if (karte) PebsWeitergeben.binden(karte);
+    const titel = opt.titel || `${z === 1 ? "1 Frage" : `${z} Fragen`} an Claude – offen oder die Antwort noch nicht gesehen`;
+    return `<span class="pebs-claude-zahl" title="${PebsWeitergeben.esc(titel)}"><ha-icon icon="mdi:chat-question-outline"></ha-icon>${z > 99 ? "99+" : z}</span>`;
+  }
+
+  static claudeNeu(karte, hass) {
+    const st = hass && hass.states && hass.states[PebsWeitergeben.CLAUDE_SENSOR];
+    if (!karte || karte.__pebsClaudeObj === st) return false;
+    karte.__pebsClaudeObj = st;
+    const a = (st && st.attributes) || {};
+    const stand = JSON.stringify([a.claude_schluessel || null, a.claude_reiter || null]);
+    const erst = karte.__pebsClaudeStand === undefined;
+    if (karte.__pebsClaudeStand === stand) return false;
+    karte.__pebsClaudeStand = stand;
+    return !erst;
   }
 
   static zeitText(iso) {
@@ -2376,7 +2448,12 @@ PebsWeitergeben.liste = null;
 PebsWeitergeben.fragenCache = new Map(); // Herkunft → { zeit, liste, darf, sofort, naechster, laedt, karten, uhr }
 PebsWeitergeben.hinweise = new Map(); // Schlüssel → Hinweis nach dem Senden
 PebsWeitergeben.neuGezeigt = new Set(); // Antworten, die beim Zeigen neu waren (bleiben bis zum Neuladen markiert)
-PebsWeitergeben.STIL = `.pebs-wg { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:8px 0 2px; }
+PebsWeitergeben.CLAUDE_SENSOR = "sensor.pebs_assistent_in_arbeit"; // Zahlen der Fragen an Claude (Assistent ab 1.97.0)
+PebsWeitergeben.STIL = `.pebs-claude-zahl { display:inline-flex; align-items:center; justify-content:center; gap:2px; box-sizing:border-box;
+    min-width:20px; height:20px; padding:0 6px 0 4px; margin-inline-start:6px; border-radius:10px; font-size:12px; font-weight:600; line-height:1;
+    letter-spacing:0; vertical-align:middle; flex:none; white-space:nowrap; background:var(--accent-color, #ff9800); color:var(--text-accent-color, #fff); }
+  .pebs-claude-zahl ha-icon { --mdc-icon-size:13px; width:13px; height:13px; display:inline-flex; flex:none; margin:0; color:inherit; }
+  .pebs-wg { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:8px 0 2px; }
   .pebs-wg .pebs-wg-knopf.pebs-wg-knopf { all:unset; box-sizing:border-box; display:inline-flex; align-items:center; gap:5px; min-height:30px;
     padding:4px 12px; margin:0; border-radius:16px; border:1px solid var(--divider-color, #ddd); font:inherit; font-size:.85rem; line-height:1.2;
     white-space:nowrap; color:var(--primary-color, #03a9f4); background:transparent; cursor:pointer; -webkit-user-select:none; user-select:none; }
@@ -2747,6 +2824,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
   set hass(hass) {
     const erst = !this._hass;
     this._hass = hass;
+    if (PebsWeitergeben.claudeNeu(this, hass) && !erst && this._d) this._render();
     this._akLaeuft(hass.states[STATUS_SENSOR]?.state === "holt");
     const dunkel = !!hass.themes?.darkMode;
     if (dunkel !== this._dunkel) { this._dunkel = dunkel; if (this._d) this._render(); }
@@ -2881,7 +2959,9 @@ class PebsKKLeistungenKarte extends HTMLElement {
     else if (!d) inhalt = `<div class="leer">Lade Daten …</div>`;
     else if (!(d.zeilen || []).length && !(d.dokumente || []).length && !["dokumente", "personen", "krankmeldungen", "kommunikation", "zuzahlung"].includes(this._tab)) inhalt = this._willkommen();
     else inhalt = this[`_tab_${this._tab}`]?.() ?? "";
-    const tabs = TABS.map(([k, t, i]) => `<button class="tab ${k === this._tab ? "an" : ""}" data-tab="${k}"><ha-icon icon="${i}"></ha-icon><span>${t}</span></button>`).join("");
+    // ab 1.18.0: Fragen an Claude am Reiter, an dem gefragt wurde (ältere ohne Reiter bei der Übersicht)
+    const cz = PebsWeitergeben.claudeJeReiter(this, HERKUNFT, TABS.map((t) => t[0]), "uebersicht");
+    const tabs = TABS.map(([k, t, i]) => `<button class="tab ${k === this._tab ? "an" : ""}" data-tab="${k}"><ha-icon icon="${i}"></ha-icon><span>${t}</span>${PebsWeitergeben.claudeZahl(this, cz[k])}</button>`).join("");
     const personen = this._aktivePersonen;
     const chips = d && personen.length > 1 ? `<div class="personen-wahl">${[["alle", "Alle"], ...personen.map((p) => [p.key, p.name])].map(([k, n]) => `<button class="pchip ${k === this._person ? "an" : ""}" data-person="${esc(k)}">${k !== "alle" ? `<i style="background:${this._personFarbe(k)}"></i>` : ""}${esc(n)}</button>`).join("")}</div>` : "";
     const zustand = status?.state || d?.status?.zustand || "–";
@@ -2952,6 +3032,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
       "<b>Speichern:</b> Der gedrückte Knopf (Speichern, Anlegen) blinkt „Wird gespeichert …“ und zeigt danach „✓ Gespeichert“ – klappt es nicht, steht dort rot „✗ Nicht gespeichert“ mit dem Grund darunter. Klappt das Eingabefeld nach dem Speichern zu, steht der Stand an seiner Überschrift.",
       "<b>Markieren und kopieren:</b> Texte und Zahlen lange antippen (Handy, Tablet) oder mit der Maus ziehen bzw. doppelt klicken – dann wie gewohnt kopieren. Solange etwas markiert ist, aktualisiert sich die Karte nicht, damit die Markierung bleibt; danach holt sie es nach. In Diagrammen zeigt ein Tipp auf einen Balken, Punkt oder ein Stück die Werte in einem Zettel: Er bleibt stehen, bis du daneben tippst, lässt sich markieren und hat „Kopieren“ für alles.",
       "<b>✕ zum Leeren:</b> Steht in einem Such- oder Eingabefeld etwas, zeigt es rechts ein ✕ – in Suchfeldern immer, in den anderen Feldern, während du darin schreibst (am Rechner auch beim Darüberfahren). Ein Tipp darauf leert das Feld; ein Suchfeld leert sich, ohne dass die Tastatur aufgeht. Strg+Z holt den Text gleich danach zurück. Datum und Uhrzeit haben kein ✕.",
+      "<b>Fragen an Claude als orange Zahl (neu in 1.18):</b> Hast du über „Claude fragen“ etwas gefragt, steht eine orange Zahl mit Sprechblase am Eintrag, am Bereich und am Reiter, an dem du gefragt hast – genauso links im Menü und oben am Tab. Sie zählt vom Absenden, bis du die Antwort gesehen hast (Eintrag aufklappen). Grau ist sie, wenn „Fragen an Claude“ im Balken über der Karte nicht mitzählt.",
       "<b>Zuletzt aktualisiert (neu in 1.17):</b> Beim ⟳ steht immer mit Datum und Uhrzeit, wann die Daten zuletzt geholt wurden. Drückst du darauf, dreht es sich, bis es fertig ist – danach steht dort die neue Zeit.",
       "<b>Aktualisieren:</b> Drückst du oben „Aktualisieren“ (oder „Quellen jetzt durchsuchen“), dreht sich das ⟳ und ein Lichtstreifen läuft über den Knopf („Wird aktualisiert …“), bis Ordner, Paperless, Synology Drive und Mails durchsucht sind. Danach steht dort kurz „Aktualisiert“ mit ✓ (grün) – klappt es nicht, „Nicht aktualisiert“ (rot) mit dem Grund darunter. Sucht die Integration gerade von selbst nach neuen Dokumenten, dreht sich der Knopf ebenfalls.",
       "<b>Weitergeben und fragen:</b> Unter jedem Hinweis, jeder aufgeklappten Erkrankung, jedem Medikament und jeder Praxis sowie unter jeder Krankmeldung, jedem Eintrag der Kommunikation und jedem Dokument stehen <b>Kopieren</b>, <b>Teilen</b>, <b>Als Aufgabe</b> und <b>Claude fragen</b>. Kopiert und geteilt wird, was dort zu sehen ist; Teilen schickt es an eine App (in der Android-App von Home Assistant „Teilen mit …“, dort „Nur einmal“ wählen), Als Aufgabe öffnet das Formular von peBs Familienaufgaben vorausgefüllt (Tag #Gesundheit, danach steht dort „Als Aufgabe angelegt: …“ mit Link – auf jedem Gerät, erledigte mit „erledigt“ dahinter), Claude fragen schickt die Frage samt Text an den peBs Assistenten – die Antwort steht darunter. Gesundheitsdaten verlassen Home Assistant dabei nur, wenn du teilst oder fragst. Unter der letzten Antwort von Claude steht <b>Antworten</b> (neu in 1.12): Das Feld öffnet sich genau dort, und Claude sieht beim Antworten seine Antwort davor.",
@@ -3669,12 +3750,18 @@ class PebsKKLeistungenKarte extends HTMLElement {
 
   _hStand(h) { return h?.antwort || { status: "offen", offen: true, zu: false }; }
 
+  // ab 1.18.0: Reiter für die Fragen an Claude (Baustein „Weitergeben“ schickt ihn mit) und die orange Zahl je Eintrag
+  // bzw. Bereich – Schlüssel wie bei PebsWeitergeben.knoepfe
+  pebsReiter() { return this._tab; }
+
+  _cz(...ids) { return PebsWeitergeben.claudeZahl(this, PebsWeitergeben.claudeAnzahl(this, HERKUNFT, ...ids)); }
+
   _hinweiseHtml(liste) {
     if (!liste.length) return "";
     const offen = liste.filter((h) => this._hStand(h).offen);
     const zurueck = liste.filter((h) => this._hStand(h).status === "spaeter");
     const zu = liste.filter((h) => this._hStand(h).zu);
-    return `<h3 class="h-ueberschrift" data-anker="hinweise">Hinweise${offen.length ? ` <span class="zahl">${offen.length}</span>` : ""}</h3>
+    return `<h3 class="h-ueberschrift" data-anker="hinweise">Hinweise${offen.length ? ` <span class="zahl">${offen.length}</span>` : ""}${this._cz(offen.map((h) => `hinweis:${h.id || h.titel}`))}</h3>
       ${offen.map((h) => this._hinweis(h)).join("") || `<div class="leer klein">Alle Hinweise sind abgehakt 👍</div>`}
       ${this._hBereichHtml("spaeter", "Zurückgestellt", zurueck, "mdi:alarm-snooze")}
       ${this._hBereichHtml("erledigt", "Erledigt", zu, "mdi:check-all")}`;
@@ -3684,7 +3771,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
   _hBereichHtml(key, titel, liste, icon) {
     if (!liste.length) return "";
     const auf = this._hBereich.has(key);
-    const oben = `<button class="aufklapp bereich grau" data-aktion="h-bereich" data-wert="${key}" data-anker="h-bereich:${key}"><ha-icon icon="${icon}"></ha-icon><span class="ek-text">${titel} <span class="zahl">${liste.length}</span></span><span class="ek-schalter">${auf ? "zuklappen" : "aufklappen"}<ha-icon icon="mdi:chevron-${auf ? "up" : "down"}"></ha-icon></span></button>`;
+    const oben = `<button class="aufklapp bereich grau" data-aktion="h-bereich" data-wert="${key}" data-anker="h-bereich:${key}"><ha-icon icon="${icon}"></ha-icon><span class="ek-text">${titel} <span class="zahl">${liste.length}</span>${this._cz(liste.map((h) => `hinweis:${h.id || h.titel}`))}</span><span class="ek-schalter">${auf ? "zuklappen" : "aufklappen"}<ha-icon icon="mdi:chevron-${auf ? "up" : "down"}"></ha-icon></span></button>`;
     if (!auf) return oben;
     return `${oben}${liste.map((h) => this._hinweis(h)).join("")}<button class="aufklapp fuss-knopf grau" data-aktion="h-bereich" data-wert="${key}"><span>„${titel}“ zuklappen</span><ha-icon icon="mdi:chevron-up"></ha-icon></button>`;
   }
@@ -3710,7 +3797,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
       `<select class="st-wahl st-${esc(st)}" data-hinweis="${esc(hid)}" data-vorher="${esc(st)}" data-spaeter="${esc(s.spaeter || "")}" title="Zustand ändern">${statusWahl(st, s.spaeter)}</select>`,
     ].join("");
     return `<div class="hinweis-box ${art}${zu ? " zu" : ""}${ohneTun ? " ohne-tun" : ""}${st === "spaeter" ? " zurueck" : ""}" data-anker="hinweis:${esc(hid)}">${haken}
-      <div class="h-inhalt"><div class="h-titel"><ha-icon icon="${esc(h.icon || "mdi:information-outline")}"></ha-icon><b>${esc(h.titel)}</b></div>
+      <div class="h-inhalt"><div class="h-titel"><ha-icon icon="${esc(h.icon || "mdi:information-outline")}"></ha-icon><b>${esc(h.titel)}</b>${this._cz(`hinweis:${hid}`)}</div>
         <p>${esc(h.text)}</p>${zuTab}${q ? this._quelle(h.quelle) : ""}
         ${this._hDetailsHtml(h, hid)}
         <div class="chips h-chips">${chips}</div>
@@ -4412,7 +4499,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
     return `<div class="eintrag ${e.aktuell ? "" : "frueher"}" data-anker="${esc(id)}">
       <div class="e-kopf" data-aktion="aufklappen" data-id="${esc(id)}" tabindex="0">
         <span class="icd-gross">${esc(e.icd)}</span>
-        <div class="e-name"><b>${esc(e.name)}</b><div class="klein">${seit} · zuletzt ${datum(e.zuletzt)} · ${mz(e.anzahl_quartale, "Quartal", "Quartale")}</div></div>
+        <div class="e-name"><b>${esc(e.name)}</b>${this._cz(`_erkrankung:${id}`)}<div class="klein">${seit} · zuletzt ${datum(e.zuletzt)} · ${mz(e.anzahl_quartale, "Quartal", "Quartale")}</div></div>
         <div class="e-chips">${this._chip(st[0], st[1], `st-${e.status}`)}${e.aktuell && e.status !== "verdacht" ? this._chip("aktuell", "", "aktuell") : ""}${e.krankenhaus ? this._chip("Krankenhaus", "mdi:hospital-building") : ""}${(e.medikamente || []).length ? this._chip(String(e.medikamente.length), "mdi:pill") : ""}</div>
         <ha-icon class="pfeil" icon="${offen ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>
       </div>${detail}${offen ? this._eintragWg(`_erkrankung:${id}`, `Erkrankung: ${e.name} (${e.icd})`) : ""}</div>`;
@@ -4506,7 +4593,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
     return `<div class="eintrag ${m.aktuell ? "" : "frueher"}" data-anker="${esc(id)}">
       <div class="e-kopf" data-aktion="aufklappen" data-id="${esc(id)}" tabindex="0">
         <ha-icon class="e-icon" icon="mdi:pill"></ha-icon>
-        <div class="e-name"><b>${esc(m.name)}</b> <span class="klein">${esc(m.gruppe_name)}</span><div class="klein">${esc(m.anwendung ? m.anwendung.slice(0, 110) + (m.anwendung.length > 110 ? "…" : "") : "Anwendung unbekannt – Recherche öffnen")}</div>
+        <div class="e-name"><b>${esc(m.name)}</b>${this._cz(`_medikament:${id}`)} <span class="klein">${esc(m.gruppe_name)}</span><div class="klein">${esc(m.anwendung ? m.anwendung.slice(0, 110) + (m.anwendung.length > 110 ? "…" : "") : "Anwendung unbekannt – Recherche öffnen")}</div>
           <div class="klein">zuletzt ${datum(m.letztes)} · ${mz(m.rezepte, "Rezept", "Rezepte")}${naechst}</div></div>
         <div class="e-chips">${m.aktuell ? this._chip("aktuell", "", "aktuell") : ""}${m.dauer ? this._chip("dauerhaft", "mdi:infinity") : ""}${(m.aenderungen || []).some((x) => ["staerke", "tagesdosis"].includes(x.art)) ? this._chip("Dosis geändert", "mdi:swap-vertical") : ""}</div>
         <ha-icon class="pfeil" icon="${offen ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon>
@@ -4552,7 +4639,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
     }
     return `<div class="eintrag" data-anker="${esc(id)}"><div class="e-kopf" data-aktion="aufklappen" data-id="${esc(id)}" tabindex="0">
       <ha-icon class="e-icon" icon="${icon}"></ha-icon>
-      <div class="e-name"><b>${esc(x.name)}</b> <span class="klein">${esc(x.fach_name || x.typ || "")}${x.ort ? ` · ${esc(x.ort)}` : ""}</span>
+      <div class="e-name"><b>${esc(x.name)}</b>${this._cz(`_arzt:${id}`)} <span class="klein">${esc(x.fach_name || x.typ || "")}${x.ort ? ` · ${esc(x.ort)}` : ""}</span>
         <div class="klein">${x.faelle ? `${mz(x.faelle, "Behandlungsfall", "Behandlungsfälle")} · ` : ""}${x.rezepte ? `${mz(x.rezepte, "Rezept", "Rezepte")} · ` : ""}${mz(x.kontakte, "Kontakt", "Kontakte")} · zuletzt ${datum(x.letzter)}</div></div>
       <ha-icon class="pfeil" icon="${offen ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon></div>${detail}${offen ? this._eintragWg(`_arzt:${id}`, `Arzt/Einrichtung: ${x.name}`) : ""}</div>`;
   }
@@ -4608,7 +4695,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
       const weitere = (k.belege || []).filter((b) => b.id !== k.id);
       return `<div class="km" data-anker="km:${esc(k.id)}">
         <div class="l-datum">${zeitraum(k.von, k.bis)}</div>
-        <div class="l-inhalt"><div class="l-kopf"><b>${tage(k.tage)}</b> <span class="klein">${fmtZahl(k.arbeitstage, 0)} Arbeitstage</span>${k.art ? this._chip(k.art === "folge" ? "Folgebescheinigung" : "Erstbescheinigung") : ""}${k.arbeitsunfall ? this._chip("Arbeitsunfall", "mdi:hard-hat", "verdacht") : ""}${k.unsicher ? this._chip("Daten prüfen", "mdi:alert-outline", "verdacht") : ""}${weitere.length ? this._chip(`${weitere.length + 1} Belege · zählt einmal`, "mdi:content-copy") : ""}${mehrere && !k.person && !k.manuell ? this._chip("ohne Person", "mdi:account-question-outline", "verdacht") : ""}${mehrere && k.person ? `<span class="klein">${esc(this._personName(k.person))}</span>` : ""}</div>
+        <div class="l-inhalt"><div class="l-kopf"><b>${tage(k.tage)}</b>${this._cz(`km:${k.id}`)} <span class="klein">${fmtZahl(k.arbeitstage, 0)} Arbeitstage</span>${k.art ? this._chip(k.art === "folge" ? "Folgebescheinigung" : "Erstbescheinigung") : ""}${k.arbeitsunfall ? this._chip("Arbeitsunfall", "mdi:hard-hat", "verdacht") : ""}${k.unsicher ? this._chip("Daten prüfen", "mdi:alert-outline", "verdacht") : ""}${weitere.length ? this._chip(`${weitere.length + 1} Belege · zählt einmal`, "mdi:content-copy") : ""}${mehrere && !k.person && !k.manuell ? this._chip("ohne Person", "mdi:account-question-outline", "verdacht") : ""}${mehrere && k.person ? `<span class="klein">${esc(this._personName(k.person))}</span>` : ""}</div>
         ${(k.diagnosen || []).length ? `<div class="klein">Diagnose: ${k.diagnosen.map((d) => `<a class="icd" href="https://gesund.bund.de/icd-code-suche/${esc(d.icd.toLowerCase().replace(".", "-").slice(0, 5))}" target="_blank" rel="noopener">${esc(d.icd)}</a> ${esc(d.t || this._icdText(d.icd))}`).join(", ")}</div>` : ""}
         ${k.festgestellt ? `<div class="klein">festgestellt am ${datum(k.festgestellt)}</div>` : ""}${k.notiz ? `<div class="klein">${esc(k.notiz)}</div>` : ""}
         ${k.zeitraum_aus === "dateiname" ? `<div class="klein">Zeitraum aus dem Dateinamen${k.zeitraum_text ? ` – im Text steht ${zeitraum(k.zeitraum_text.von, k.zeitraum_text.bis)}` : ""}</div>` : ""}
@@ -4936,7 +5023,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
       const link = c.link ? `<a href="${esc(c.link)}" target="_blank" rel="noopener"><ha-icon icon="mdi:open-in-new"></ha-icon> öffnen</a>` : "";
       return `<div class="komm" data-anker="c:${esc(c.id)}"><div class="l-datum">${datum(c.datum)}${c.zeit && String(c.zeit).length > 10 ? `<small>${esc(String(c.zeit).slice(11, 16))}</small>` : ""}</div>
         <ha-icon class="richtung r-${esc(c.richtung)}" icon="${RICHTUNG_ICON[c.richtung] || "mdi:circle-small"}" title="${esc(w.richtungen?.[c.richtung] || "")}"></ha-icon>
-        <div class="l-inhalt"><div class="l-kopf"><b>${esc(c.betreff)}</b></div>
+        <div class="l-inhalt"><div class="l-kopf"><b>${esc(c.betreff)}</b>${this._cz(`komm:${c.id}`)}</div>
           <div class="klein"><span class="chip"><ha-icon icon="${esc(w.gruende_icons?.[c.grund] || "mdi:tag-outline")}"></ha-icon>${esc(w.gruende?.[c.grund] || c.grund)}</span> <ha-icon class="mini" icon="${KANAL_ICON[c.kanal] || "mdi:dots-horizontal"}"></ha-icon> ${esc(w.kanaele?.[c.kanal] || c.kanal)}${c.von && c.richtung === "eingang" ? ` · ${esc(c.von)}` : ""}${(c.anhaenge || []).length ? ` · <ha-icon class="mini" icon="mdi:paperclip"></ha-icon>${c.anhaenge.length}` : ""}${this._person === "alle" && c.person && this._aktivePersonen.length > 1 ? ` · ${esc(this._personName(c.person))}` : ""}</div>
           ${c.auszug ? `<div class="auszug">${esc(c.auszug)}</div>` : ""}${c.notiz ? `<div class="notiz"><ha-icon icon="mdi:note-text-outline"></ha-icon> ${esc(c.notiz)}</div>` : ""}
           <div class="klein quelle-zeile">${esc(QUELLE_NAME[c.quelle] || c.quelle || "")} ${link}${c.eigen ? ` · <button class="link" data-aktion="komm-loeschen" data-id="${esc(c.id)}">löschen</button>` : ""}</div>${this._eintragWg(`komm:${c.id}`, `Krankenkasse: ${c.betreff || "Eintrag"} (${datum(c.datum)})`, ".komm", true)}</div></div>`;
@@ -4985,7 +5072,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
         : x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener"><ha-icon icon="mdi:open-in-new"></ha-icon> öffnen</a>` : "";
       const bereiche = Object.entries(x.bereiche || {}).map(([b, n]) => `${esc(this._bName(b, true))} ${n}`).join(", ");
       return `<div class="dok ${x.ausgeblendet ? "aus" : ""}"><ha-icon class="e-icon" icon="${icon}"></ha-icon>
-        <div class="l-inhalt"><div class="l-kopf"><b>${esc(x.titel)}</b>${this._chip(x.art_name)}${x.ausgeblendet ? this._chip("ausgeblendet", "mdi:eye-off-outline") : ""}</div>
+        <div class="l-inhalt"><div class="l-kopf"><b>${esc(x.titel)}</b>${this._cz(`dok:${x.key}`)}${this._chip(x.art_name)}${x.ausgeblendet ? this._chip("ausgeblendet", "mdi:eye-off-outline") : ""}</div>
           <div class="klein">${esc(QUELLE_NAME[x.quelle] || x.quelle)}${x.datenstand ? ` · Datenstand ${datum(x.datenstand)}` : x.datum ? ` · ${datum(x.datum)}` : ""}${x.zeitraum?.von ? ` · Zeitraum ${zeitraum(x.zeitraum.von, x.zeitraum.bis)}` : ""}</div>
           <div class="klein">${[x.zeilen ? `${mz(x.zeilen, "Leistung", "Leistungen")}${bereiche ? ` (${bereiche})` : ""}` : "", x.krankmeldungen ? mz(x.krankmeldungen, "Krankmeldung", "Krankmeldungen") : "", x.unsicher ? `${x.unsicher} unsicher gelesen` : "", x.weg === "text" ? "aus dem Text gelesen" : ""].filter(Boolean).join(" · ")}</div>
           ${(x.hinweise || []).map((h) => `<div class="klein warn">${esc(h)}</div>`).join("")}
