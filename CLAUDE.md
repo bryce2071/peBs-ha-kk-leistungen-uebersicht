@@ -33,6 +33,46 @@
 - Angaben in `wissen.py` (Anwendungen, Zuschüsse, Fristen) immer mit Quelle und Stand pflegen; Texte sachlich, keine Therapie- oder Dosierungsempfehlungen.
 - Diagramme in der Karte: feste Farbe je Bereich (`BEREICH_REIHE`), Tooltip und Tabellenansicht zu jedem Diagramm, eine Y-Achse.
 
+## Krankmeldungen (ab 1.9.0)
+
+- Wunsch des Nutzers (13.12.2026): dieselbe AU aus mehreren Dokumenten nur einmal zählen, Schreiben der Kasse nicht
+  als Krankmeldung werten, ein Zeitraum im Dateinamen hat Vorrang. Erklärt zugeklappt unter „So funktioniert's“ im
+  Reiter Krankmeldungen (`_hilfeTab`, Schlüssel `krankmeldungen`) und im README („So wird gerechnet“).
+- Quelle: nur AU-Dokumente (Muster 1, Ausdruck der eAU, Listen von AU-Zeiten) aus Paperless (Volltextsuche
+  `quellen._AU_SUCHE`, Titel mit „AU“), Drive, Mail-Anhängen, Uploads – und eigene Einträge (`krankmeldung_speichern`).
+  Die Leistungsauskunft bzw. die Abrechnungsdaten in der ePA enthalten keine AU-Zeiten; dort nicht suchen. Vollständig
+  hat die eAUs nur die Kasse (bei der DAK in deren App unter „Meine Krankmeldungen“, Stand 12/2026); eine Liste von
+  AU-Zeiten liest `lesen` als `au_liste`.
+- Auslesen (`krankmeldung.py`): `ist_krankmeldung` nimmt zuerst Listen (`_ist_liste`: `_LISTE` und ein `_PAAR`), dann
+  schließt `ist_schreiben` Briefe aus – Anrede/Grußformel (`_ANREDE`) oder ein Titel wie „Informationen“/„Krankengeld“
+  (`_TITEL_SCHREIBEN`, ohne „AU“/„Krankmeldung“ im Titel), aber keine Felder des Vordrucks (`_VORDRUCK`: „Krankenkasse
+  bzw. Kostenträger“, „voraussichtlich arbeitsunfähig“, „festgestellt am <Datum>“, „Ausfertigung …“). Solche Briefe
+  werden `sonstiges` und als Brief der Kasse zur Kommunikation. `titel_zeitraum` erkennt nur ausdrückliche Zeiträume
+  („JJJJ-MM-TT bis JJJJ-MM-TT“, „… bis TT“, „… bis MM-TT“, „TT.MM.JJJJ - TT.MM.JJJJ“); ein einzelnes Datum,
+  „JJJJ-MM-TT HH-MM“ (Scan-Zeitpunkt) oder „ - 2“ (Kopie) zählen nicht. In `lesen` gilt der Zeitraum aus dem Titel vor
+  dem Text: `zeitraum_aus: "dateiname"`, `unsicher: False`, abweichend Gelesenes steht in `zeitraum_text`. Ändert sich
+  hier etwas, `LESER_VERSION` erhöhen (mit 1.9.0 auf 9).
+- Zusammenfassen (`auswertung.krankmeldungen_zusammenfassen`, in `auswerten` vor dem Aufteilen je Person und noch
+  einmal in `krankmeldungen_bilden`; mehrfach aufgerufen ändert sich nichts): gleiche Person und gleicher Zeitraum =
+  eine Bescheinigung. Eine Kopie ohne Person übernimmt die Person, wenn genau eine Person diesen Zeitraum hat, sonst
+  bleibt sie ohne. Die Hauptkopie wählt `_beleg_rang` (sicher gelesen, mit Person, eigener Eintrag, mit Diagnosen, mit
+  Art); alle Kopien stehen in `belege` (`_beleg`: id, dok, titel, url, quelle, manuell), `doppelt` = zusätzliche;
+  Diagnosen vereinigt (höchstens 6), art/festgestellt/notiz ergänzt, `arbeitsunfall`, wenn eine Kopie es hat.
+- Zählen (`krankmeldungen_bilden`): Tage je Person als Menge – jeder Tag zählt je Person einmal (Jahre, Monate,
+  gesamt; Arbeitstage über `kalender.ist_arbeitstag`), bei „Alle“ die Summe der Personen-Tage. Zusätzlich in `gesamt`:
+  `doppelte_belege`, `ueberlappende_tage`, `ohne_person`, `zeitraum_aus_dateiname`. Fälle wie bisher je Person.
+- Personen: Krankmeldungen ohne Person zählen nur bei „Alle“. Zuordnen je Dokument mit dem Dienst `dokument_zuordnen`
+  (`eingaben.dokument_person`, bleibt beim Neueinlesen). Der Koordinator gibt jeder Krankmeldung `quelle` mit
+  (paperless/drive/mail/datei).
+- Diagnose: `krankmeldungen` aus `_km_zaehlwerte` – nur Zahlen (Dokumente, Bescheinigungen, Fälle, Tage, Doppelte,
+  Überlappung, ohne Person, aus dem Dateinamen, unsicher, je Jahr Bescheinigungen und Tage). Damit echte Daten prüfen.
+- Karte (`_tab_krankmeldungen`): Chips „N Belege · zählt einmal“ und „ohne Person“ (nur bei mehreren Personen), Zeile
+  „Zeitraum aus dem Dateinamen – im Text steht …“, „Auch abgelegt als …“ mit Quelle je Beleg, über der Liste die
+  Zusammenfassung (doppelte Belege, überlappende Tage, ohne Person – unter „Dokumente“ zuordnen).
+- Tests: `tests/test_weitere_formate.py::test_zeitraum_aus_dem_dateinamen` und `::test_schreiben_ist_keine_krankmeldung`,
+  `tests/test_auswertung.py::test_doppelte_krankmeldungen_zaehlen_einmal`, `::test_kopie_ohne_person_nur_bei_eindeutigem_original`,
+  `::test_kopie_ohne_person_zaehlt_bei_der_person`, Diagnose in `tests/test_koordinator.py`.
+
 ## Reiter „Zuzahlungen“ (ab 1.10.0, Erklärung ab 1.10.1)
 
 - Wunsch des Nutzers (16.12.2026): Zuzahlungsbefreiung als eigener Reiter – was nötig ist, Grenzwerte, welche Summen
@@ -167,8 +207,9 @@
 - Dokumente (Paperless, Synology Drive) prüft und löscht nur peBs Assistent; hier geht es um die eigenen Einträge.
   Vorbild: Repo peBs-Assistent, `dubletten_logik.py`, `dubletten.py`, in der Karte `_dublettenHtml` und
   `_dubletteFrageHtml` (dort in der CLAUDE.md: „Dubletten ab“).
-- Diese Regel ist hier nur festgehalten. Was es in dieser Integration schon gegen Doppeltes gibt, steht oben; bei der
-  nächsten passenden Änderung angleichen. Verlangt eine Regel oben ausdrücklich ein OK vor dem Löschen, vorher fragen.
+- Diese Regel ist hier nur festgehalten. Was es in dieser Integration schon gegen Doppeltes gibt, steht oben
+  (Krankmeldungen: `krankmeldungen_zusammenfassen`, Zuzahlungen: `doppelte_finden`); bei der nächsten passenden
+  Änderung angleichen. Verlangt eine Regel oben ausdrücklich ein OK vor dem Löschen, vorher fragen.
 
 ## Home-Assistant-Schnittstellen
 
