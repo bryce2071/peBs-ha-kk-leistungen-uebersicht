@@ -33,6 +33,44 @@
 - Angaben in `wissen.py` (Anwendungen, Zuschüsse, Fristen) immer mit Quelle und Stand pflegen; Texte sachlich, keine Therapie- oder Dosierungsempfehlungen.
 - Diagramme in der Karte: feste Farbe je Bereich (`BEREICH_REIHE`), Tooltip und Tabellenansicht zu jedem Diagramm, eine Y-Achse.
 
+## Reiter „Zuzahlungen“ (ab 1.10.0, Erklärung ab 1.10.1)
+
+- Wunsch des Nutzers (16.12.2026): Zuzahlungsbefreiung als eigener Reiter – was nötig ist, Grenzwerte, welche Summen
+  zu bilden sind, und die Integration bildet sie selbst. Die Erklärung dazu wollte er zugeklappt im Reiter (1.10.1).
+- Rechnen (`zuzahlung.py`, ohne HA): Bruttoeinnahmen des Haushalts (Liste, wird summiert) minus Familienabschläge –
+  erster Angehöriger 15 %, jeder weitere 10 % der Bezugsgröße, jedes Kind der Freibetrag je Kind (Kinder nie mit
+  15/10 %) –, davon 2 % bzw. 1 % (Haken „chronisch krank“ gilt für den ganzen Haushalt) = Belastungsgrenze.
+  Werte je Jahr in `wissen.ZUZAHLUNG_WERTE` (2021–2027, mit Quelle; unbekannte Jahre nehmen die nächstliegenden,
+  `geschaetzt`), Zuzahlung je Leistung in `wissen.ZUZAHLUNG_REGELN` (`bis_2026`/`ab_2027`, +50 %),
+  `KRANKENHAUS_TAGE_MAX`. Jedes Jahr die neuen Werte ergänzen. 2027: Freibetrag je Kind mit `vorbehalt`
+  (Bundesrat 18.12.2026) – nach dem Beschluss prüfen und den Vorbehalt samt Quelle anpassen.
+- Zuzahlungen: aus den Kassendaten (`kassen_eintraege`: Zuzahlung bzw. Eigenanteil der Patientenquittung,
+  angerechnet nur in den Bereichen aus `BEREICH_ART`: arznei, hilfsmittel, heilmittel, krankenhaus, sonstige –
+  Zahnersatz-Eigenanteile und ambulant nicht, mit `grund`) und aus eigenen Belegen. `doppelte_finden`: gleicher
+  Betrag, höchstens 7 Tage auseinander, gleiche oder leere Person, passende Art – zählt einmal. Je Jahr wählbar
+  (`quelle`): beides, nur Kassendaten, nur Belege.
+- Übernahme: Ein Jahr ohne eigene Angaben nimmt den Haushalt vom nächsten eingetragenen Jahr (`uebernommen_aus`),
+  Einnahmen nur vom Vorjahr nach vorn (`einnahmen_aus`, Schätzung – Hinweise tragen dann „(Schätzung)“).
+- Ergebnis je Jahr: grenze, summe (kasse/belege), status `einnahmen_fehlen|offen|erreicht`, erreicht_am, zu_viel,
+  rest, anteil, prognose (laufendes Jahr), frist (31.12. Jahr+4, § 45 SGB I), verjaehrt; ab September steht das
+  kommende Jahr mit `schaetzung` (beim Wechsel auf 2027 mal 1,5) und `vorauszahlung_lohnt` da.
+- Hinweise (`zuzahlung.hinweise`, gelten für den Haushalt → nur bei Person „alle“, ersetzen dort den alten
+  Zuzahlungs-Hinweis): Kennungen `zz:<jahr>:zurueck|erreicht|einnahmen|prognose|voraus`, mit `tab`/`jahr` → Knopf
+  „Reiter … öffnen“ in `_hinweis`; keiner mehr, wenn der Antrag beantragt, befreit, erstattet oder Vorauszahlung ist.
+- Speicher `daten["zuzahlung"] = {"jahre": {"<jahr>": {...}}, "belege": {"<id>": {...}}}`. Dienste
+  `zuzahlung_jahr_speichern` (nur übergebene Felder, `loeschen` setzt das Jahr zurück), `zuzahlung_beleg_speichern`
+  (ohne Betrag aus Preis bzw. Tagen ausgerechnet → `berechnet`; ValueError wird zu ServiceValidationError),
+  `zuzahlung_beleg_loeschen`. Diagnose nur Zählwerte (`_zz_zaehlwerte`: Jahre, Einträge, Status – keine Beträge).
+- Karte: `_tab_zuzahlung` → Jahres-Chips, `_zzErklaert` (zugeklappt „Zuzahlungsbefreiung – kurz erklärt“: Rechnung mit
+  Beispiel, Freibetragstabelle aus `werte`, was zählt, Unterlagen, Fristen und Vorauszahlung, ab 2027), `_zzKopf`
+  (Fortschrittsbalken), `_zzKacheln`, `_zzRechnung` (Rechenweg mit Quellen und „Weitergeben“), `_zzAufteilung`
+  (Monate nach Bereich mit Tabelle, Art, Person), `_zzListe` (alle Einträge, Belege bearbeiten/löschen),
+  `_zzHaushaltForm` (je Jahr offen, solange Einnahmen fehlen und das Jahr nicht verjährt ist), `_zzBelegForm`.
+  Aufklapp-Zustand in `_zzOffen` (`details[data-zz]`), Beträge in Feldern deutsch (`zahlLesen`, `fmtEingabe`).
+  Neue Funktionen auch in der Hilfe „So funktioniert's“ des Reiters (`_hilfeTab`, Schlüssel `zuzahlung`) erklären.
+- Tests: `tests/test_zuzahlung.py`, `tests/test_koordinator.py::test_zuzahlungen`. Die Karte mit erfundenen Daten im
+  Browser prüfen (Playwright mit Attrappe für `hass`), echte Daten nur über die Zählwerte der Diagnose.
+
 ## Position halten (gemeinsamer Baustein)
 
 - `PebsPosition` steht vor den übrigen gemeinsamen Bausteinen und ist in allen peBs-Karten gleich (zuletzt aus peBs
