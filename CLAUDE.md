@@ -39,6 +39,64 @@
 - Angaben in `wissen.py` (Anwendungen, Zuschüsse, Fristen) immer mit Quelle und Stand pflegen; Texte sachlich, keine Therapie- oder Dosierungsempfehlungen.
 - Diagramme in der Karte: feste Farbe je Bereich (`BEREICH_REIHE`), Tooltip und Tabellenansicht zu jedem Diagramm, eine Y-Achse.
 
+## Leistungsauskunft auslesen (1.0.5–1.0.8, gebaut am 5./6.12.2026)
+
+- `erkennen.py` liest eine Leistungsauskunft immer auf beiden Wegen: über die Lage der Textstücke
+  (`pdf_lesen.seiten` → `leistungsauskunft.aus_seiten`) und über den reinen Text (Textweg). `leistungsauskunft.abgleich`
+  vergleicht beide; sind die Positionen unsicher, gilt der Textweg (die Statistik zu Kopf und Aufbau bleibt erhalten).
+- Zweiter Versuch nur bei Bedarf: Fließen Zellen ineinander (`erkennen._zellen_fliessen`: Abgleich schlecht oder mehr als
+  3 % überlange Zellen), liest `pdf_lesen.seiten(pdf, trennen=True)` noch einmal – `_stuecke_trennen` setzt dafür nach
+  jedem Positionierbefehl ein neutrales `cm`, damit pypdf jeden Textbefehl einzeln meldet (nur bei im Schnitt mindestens
+  3 Zeichen je Textbefehl). `_besser` wählt das Ergebnis. Nicht als ersten Weg nehmen: In 1.0.7 brach das die Erkennung
+  (behoben in 1.0.8).
+- Spaltenkopf: `_kopf_aus` erst streng, dann locker (`_spaltenkopf`); Köpfe mit unbrauchbaren x-Positionen werden
+  verworfen, `_an_daten_ausrichten` rückt die Spalten auf die tatsächlichen Positionen der Daten. Neue Überschriften in
+  `SPALTEN` bzw. `ZWEITE_SPALTE` ergänzen (z. B. Verordnungsdatum → `verordnet`, „Leistungs-/Behandlungszeitraum“).
+- pypdf-Versionen verhalten sich verschieden: Home Assistant bringt pypdf 5.4 mit, die GitHub-Prüfung installiert 7.x.
+  Bis 6.x meldet `visitor_text` nach manchen Befehlen die Position des vorigen Stücks (Überschriften landeten bei x = 0
+  bzw. am Seitenende). `_Besucher` korrigiert das: `nachher` merkt sich nach jedem Textbefehl die „erste“ Position,
+  `text` setzt sie beim nächsten Stück ein (Zähler `korrigiert`). Doppelte Stücke aus Formular-XObjects verwirft der
+  Leser nur bis 6.x (`doppelt_moeglich = _pypdf_hauptversion() < 7`). Tests deshalb nicht vom genauen Leerzeichen-Text
+  abhängig machen (ohne Leerzeichen vergleichen) und vor dem Push mit pypdf 5.4 und 7.x laufen lassen.
+- Erkennung ohne Leerzeichen: `ist_leistungsauskunft` und `KENNUNG` vergleichen den Text ohne Leerzeichen (gesperrte
+  Überschriften).
+- `auswertung._kategorie_name` muss ohne Texte auskommen (gibt dann den ICD-Dreisteller zurück) – fehlte das, brach in
+  1.0.7 die ganze Auswertung ab.
+- Mehrere Leistungsauskünfte: Jede enthält alle Leistungen ihres Zeitraums. Der Koordinator gibt jeder Zeile
+  `dok_von`/`dok_bis` mit, `auswertung._nach_abdeckung` nimmt je Tag die Auskunft mit der besten Abdeckung – Doppelte aus
+  überlappenden Auskünften fallen so weg (README „So wird gerechnet“).
+- Diagnosedaten nur als Zählwerte (`erkennen.statistik_ohne_inhalt`): `positionen_info` (pypdf, formulare,
+  doppelt_verworfen, mehrzeilig, position_korrigiert, getrennt, kopf_erkannt/ergaenzt/teilweise), `abgleich`, `koepfe`,
+  `kopf_ergaenzt`, `kopf_ausgerichtet`, `aufbau`, `positionen_verworfen`, `getrennt_versucht`/`getrennt_gewaehlt`.
+- Testbeispiele (`tests/beispiele.py`, frei erfunden): `leistungsauskunft_pdf(stil=spalten|zeilen|zellen|formulare,
+  kopf=gleich|versetzt|eingerueckt, titel_einzeln=…)`.
+
+## Medikamente nachschlagen (ab 1.0.9, gebaut am 6.12.2026)
+
+- Wunsch des Nutzers (6.12.2026): Die Auswahl des KI-Dienstes zeigte nur „keine Dienste vorhanden“ (sein Home Assistant
+  hat keine KI-Aufgabe) – er wollte einen einfachen Schalter zum Ein- und Ausschalten.
+- Optionen, Schritt „Recherche“ (`config_flow.RECHERCHE`): Schalter `CONF_RECHERCHE` „Unbekannte Medikamente
+  nachschlagen“ (ohne gespeicherten Wert an, wenn früher ein KI-Dienst gewählt war), `CONF_KI` „KI-Dienst statt Wikipedia
+  (optional)“ – nur sichtbar, wenn `hass.states.async_entity_ids("ai_task")` etwas liefert –, `CONF_KI_MAX` „Höchstens
+  je Durchlauf“.
+- `koordinator._recherche_art()`: `""` = aus; `"ki"`, wenn eine vorhandene KI-Aufgabe gewählt ist und
+  `ai_task.generate_data` existiert; sonst `"wikipedia"`. `_ki_recherche` schlägt nur den Handelsnamen nach – Wikipedia
+  über `nachschlagen.wikipedia` (REST `page/summary`, `_abrufen` mit User-Agent
+  `peBs-Krankenkassenleistungen/<VERSION> (+Repo)`, 15 s). Ergebnisse in `self.daten["ki"]` je Mittel (`name`, `quelle`,
+  `zeit`, `gefunden`, `wirkstoff`, `gruppe`, `anwendung`, `url`, `bekannt`); nicht Gefundenes erst nach
+  `NOCHMAL_NACH_TAGEN` (30) erneut (`_veraltet`).
+- `nachschlagen.py`: `suchbegriffe` (Name ohne Stärke und Form), `erster_satz` (bis 240 Zeichen), `auswerten` (Antwort
+  der KI-Aufgabe).
+- `auswertung._mittel_info`: Schlüssel = erstes Wort mit mindestens zwei Buchstaben (sonst `p:`); `eingaben["zuordnung"]`
+  ordnet nachgeschlagene Handelsnamen einem bekannten Wirkstoff (`w:…`) zu; `anwendung_quelle` „wikipedia“ bzw. „ki“ und
+  `anwendung_url` – die Karte zeigt „laut Wikipedia“ mit Link (nur https). `zellen.arzneimittel` schneidet führende
+  Nicht-Buchstaben ab (`_NAME_ANFANG`).
+- Diagnose (`pebs_kk_leistungen.diagnose`): `recherche` mit `art`, `nachgeschlagen`, `gefunden`, `wirkstoff_bekannt` –
+  nur Zählwerte.
+- Stand 12/2026: Der Nutzer zahlt vorerst nichts extra für eine KI in Home Assistant, die Recherche läuft also über
+  Wikipedia. Bei Änderungen auch die README („Datenschutz“, „Installation“ → Recherche) und die zugeklappten
+  Erklärungen anpassen.
+
 ## Krankmeldungen (ab 1.9.0)
 
 - Wunsch des Nutzers (13.12.2026): dieselbe AU aus mehreren Dokumenten nur einmal zählen, Schreiben der Kasse nicht
