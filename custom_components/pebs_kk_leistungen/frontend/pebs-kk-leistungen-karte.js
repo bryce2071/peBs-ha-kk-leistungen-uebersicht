@@ -5,7 +5,7 @@
  * Tooltip und Tabellenansicht zu jedem Diagramm.
  * Optionen: tab (Start-Reiter), person (Schlüssel oder person.xyz), titel.
  */
-const VERSION = "1.14.3";
+const VERSION = "1.14.4";
 const DOMAIN = "pebs_kk_leistungen";
 const HERKUNFT = "peBs Krankenkassenleistungen";
 const STATUS_SENSOR = "sensor.pebs_kk_status";
@@ -106,6 +106,8 @@ const DOK_MERKEN = 4;
 // Anfang zu sehen ist ({ ganz: true }: das ganze Element, wenn es passt); nur Sprünge aus einer anderen Karte dürfen
 // mit { oben: true } an den oberen Rand. Erkannt werden Elemente am Merkmal (data-…, id, name, for, href; sonst Tag und
 // Klassen) und ihrer Nummer darunter – so übersteht der Halt das Neuzeichnen (innerHTML).
+// „Weitere zeigen“ (Attribut data-pebs-weiter am Knopf, bei Umschaltern nur im zugeklappten Zustand): gehalten wird,
+// was über dem Knopf steht, nicht der Knopf oder das Nächste – neue Zeilen wachsen nach unten, die Ansicht bleibt stehen.
 // Einbinden: PebsPosition.anbinden(this.shadowRoot) direkt nach attachShadow; mehrfaches Anbinden schadet nicht.
 class PebsPosition {
   static anbinden(wurzel) {
@@ -316,6 +318,9 @@ class PebsPosition {
     kette.sort((a, b) => b.sel.includes("[") - a.sel.includes("["));
     const oben = this.obenFinden();
     if (oben) kette.push(oben); // zur Not: was oben im Bild ist
+    const weiter = pfad.find((n) => n?.nodeType === 1 && n.hasAttribute?.("data-pebs-weiter"));
+    const fest = weiter ? this.darueber(weiter) : null;
+    if (fest) kette.splice(0, kette.length, fest);
     if (!kette.length) return;
     PebsPosition.alle.add(this);
     this.anschliessen();
@@ -323,6 +328,18 @@ class PebsPosition {
     this.halt = { kette, seit: jetzt, ende: jetzt + PebsPosition.FENSTER, max: jetzt + PebsPosition.MAX,
       hoehe: host.getBoundingClientRect().height || 0 };
     this.wecker();
+  }
+
+  // Was über einem Knopf „Weitere zeigen“ steht (am Knopf hochsteigen, bis davor etwas mit Merkmal kommt)
+  darueber(knopf) {
+    for (let n = knopf; n && n.getRootNode?.() === this.wurzel; n = n.parentElement) {
+      const oben = n.getBoundingClientRect().top;
+      for (let v = n.previousElementSibling; v; v = v.previousElementSibling) {
+        const k = v.getBoundingClientRect().bottom <= oben + 1 ? this.eintrag(v) : null;
+        if (k) return { ...k, danach: null, davor: null };
+      }
+    }
+    return null;
   }
 
   eintrag(el) {
@@ -3949,12 +3966,16 @@ class PebsKKLeistungenKarte extends HTMLElement {
     c.lauf = lauf;
     c.breite = Math.max(240, Math.floor(c.el.parentNode?.clientWidth || 600));
     const bis = Math.min(c.bis, c.seiten);
-    c.el.innerHTML = `${this._dokLeiste(c)}<div class="kk-dok-seiten"></div>${c.seiten > bis ? `<div class="knoepfe"><button class="knopf klein flach" data-dok-aktion="mehr"><ha-icon icon="mdi:chevron-down"></ha-icon>Weitere Seiten (${c.seiten - bis})</button></div>` : ""}`;
+    // Höhe halten, bis die Seiten wieder da sind – sonst rutscht die Ansicht beim Nachladen weg
+    const hoehe = c.el.offsetHeight;
+    if (hoehe) c.el.style.minHeight = `${hoehe}px`;
+    const fertig = () => { if (c.lauf === lauf && c.el) c.el.style.minHeight = ""; };
+    c.el.innerHTML = `${this._dokLeiste(c)}<div class="kk-dok-seiten"></div>${c.seiten > bis ? `<div class="knoepfe"><button class="knopf klein flach" data-dok-aktion="mehr" data-pebs-weiter><ha-icon icon="mdi:chevron-down"></ha-icon>Weitere Seiten (${c.seiten - bis})</button></div>` : ""}`;
     const seiten = c.el.querySelector(".kk-dok-seiten");
     const innen = Math.max(200, (seiten.clientWidth || c.breite - 14) - 2);
     const dichte = Math.min(window.devicePixelRatio || 1, 3);
     for (let nr = 1; nr <= bis; nr += 1) {
-      if (c.lauf !== lauf || !c.pdf) return;
+      if (c.lauf !== lauf || !c.pdf) { fertig(); return; }
       try {
         const seite = await c.pdf.getPage(nr);
         const v1 = seite.getViewport({ scale: 1 });
@@ -3970,10 +3991,11 @@ class PebsKKLeistungenKarte extends HTMLElement {
         c.aufgaben.push(aufgabe);
         await aufgabe.promise;
       } catch (err) {
-        if (err?.name === "RenderingCancelledException") return;
+        if (err?.name === "RenderingCancelledException") { fertig(); return; }
         seiten.insertAdjacentHTML("beforeend", `<div class="klein warn">Seite ${nr} lässt sich nicht zeichnen: ${esc(err?.message || err)}</div>`);
       }
     }
+    fertig();
   }
 
   async _dokAktion(key, aktion) {
@@ -4094,7 +4116,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
     const summe = zeilen.reduce((s, z) => s + (z.bt || 0), 0); const zuz = zeilen.reduce((s, z) => s + (z.zz || 0) + (z.ea || 0), 0);
     return `${filter}<div class="anzahl-zeile">${zeilen.length} von ${alle.length} Leistungen${summe ? ` · Kosten laut Patientenquittung ${eur(summe)}` : ""}${zuz ? ` · Zuzahlungen ${eur(zuz)}` : ""}</div>
       <div class="leistungen">${html || `<div class="leer klein">Keine Leistungen für diese Auswahl</div>`}</div>
-      ${zeilen.length > sichtbar.length ? `<div class="mitte"><button class="knopf flach" data-aktion="mehr">${Math.min(SEITE_LISTE, zeilen.length - sichtbar.length)} weitere zeigen (${zeilen.length - sichtbar.length} übrig)</button></div>` : ""}
+      ${zeilen.length > sichtbar.length ? `<div class="mitte"><button class="knopf flach" data-aktion="mehr" data-pebs-weiter>${Math.min(SEITE_LISTE, zeilen.length - sichtbar.length)} weitere zeigen (${zeilen.length - sichtbar.length} übrig)</button></div>` : ""}
       <div class="hinweis">Bei ärztlichen Leistungen steht der Behandlungsfall (erster bis letzter Behandlungstag im Quartal). Die Leistungsauskunft enthält keine Kosten; Beträge kommen aus einer Patientenquittung, wenn vorhanden.</div>`;
   }
 
@@ -4399,7 +4421,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
     const zeigeAend = this._offen.has("alle-dosis") ? aend : aend.slice(0, 6);
     return `<div class="kacheln">${kacheln}</div>
       <div class="raster"><section class="box">${this._letztesRezept()}</section><section class="box">${this._naechsteRezepte()}</section></div>
-      ${aend.length ? `<h3>Dosisänderungen</h3><div class="dosis-liste">${zeigeAend.map((x) => this._dosisZeile(x, true)).join("")}</div>${aend.length > 6 ? `<button class="link" data-aktion="aufklappen" data-id="alle-dosis">${this._offen.has("alle-dosis") ? "weniger" : `alle ${aend.length} zeigen`}</button>` : ""}
+      ${aend.length ? `<h3>Dosisänderungen</h3><div class="dosis-liste">${zeigeAend.map((x) => this._dosisZeile(x, true)).join("")}</div>${aend.length > 6 ? `<button class="link" data-aktion="aufklappen" data-id="alle-dosis"${this._offen.has("alle-dosis") ? "" : " data-pebs-weiter"}>${this._offen.has("alle-dosis") ? "weniger" : `alle ${aend.length} zeigen`}</button>` : ""}
         <div class="hinweis">Erkannt aus der Wirkstärke der verordneten Packungen und – wenn vorhanden – der Dosierangabe der Medikationsliste. „Verbrauch“ ist eine Schätzung aus den Rezeptabständen.</div>` : ""}
       ${this._karte("Zeitverlauf", this._medZeitstrahl(this._w))}
       <div class="filter"><select data-filter="_mfilter.zeige">${opt("aktuell", "aktuelle Medikamente")}${opt("dauer", "Dauermedikation")}${opt("alle", "alle Medikamente")}${opt("ausgeblendet", "ausgeblendete")}</select><span class="anzahl">${liste.length} Einträge</span></div>
@@ -4890,7 +4912,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
     return `<div class="kacheln">${kacheln}</div>
       <div class="diagramm-raster">${this._kommDiagramme(this._wHalb)}</div>
       ${filter}<div class="komm-liste">${zeilen || `<div class="leer klein">Keine Einträge. Mails von und an die Kasse kommen über die IMAP-Integration, Schreiben aus Paperless.</div>`}</div>
-      ${liste.length > 80 && !this._offen.has("komm-alle") ? `<div class="mitte"><button class="knopf flach" data-aktion="aufklappen" data-id="komm-alle">alle ${liste.length} zeigen</button></div>` : ""}
+      ${liste.length > 80 && !this._offen.has("komm-alle") ? `<div class="mitte"><button class="knopf flach" data-aktion="aufklappen" data-id="komm-alle" data-pebs-weiter>alle ${liste.length} zeigen</button></div>` : ""}
       <details class="neu"><summary>Eintrag hinzufügen (z. B. Telefonat)</summary>
         <form data-form="kommunikation" class="formular">
           <label>Datum<input type="date" name="datum" value="${heuteIso()}" required></label>
