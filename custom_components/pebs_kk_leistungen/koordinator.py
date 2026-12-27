@@ -32,6 +32,7 @@ from . import (
     nachschlagen,
     orte,
     quellen,
+    verbindung,
     wissen,
     zuzahlung,
 )
@@ -110,6 +111,8 @@ class KKLeistungen:
         self._holen_sperre = asyncio.Lock()  # Paperless, Synology Drive, Mails (kann dauern)
         self._ordner_sperre = asyncio.Lock()  # hochgeladene Dateien
         self._abmelden: list[Any] = []
+        self._nachholen_ab: Any = None  # Abruf nach einem Verbindungsabbruch (verbindung.py)
+        self._nachgeholt = 0
         self.aenderung = 0  # ab 1.14.0: zählt Antworten auf Hinweise (die Karten laden dann neu, ohne neuen Lauf)
         self._orte: dict[str, str] = {}
         self._orte_zeit: float = 0.0
@@ -175,10 +178,35 @@ class KKLeistungen:
         for ab in self._abmelden:
             ab()
         self._abmelden.clear()
+        self._nachholen_weg()
         await self.async_speichern()
 
     async def _zeitplan(self, _jetzt: Any = None) -> None:
-        await self.async_aktualisieren("Zeitplan", holen=True)
+        self._nachholen_weg()
+        self._nachgeholt = 0
+        await self._alles_holen("Zeitplan")
+
+    async def _alles_holen(self, grund: str) -> None:
+        """Alle Quellen holen. War die NAS oder Paperless dabei nicht zu erreichen, in zehn Minuten noch einmal –
+        sonst bliebe es bis zum nächsten Zeitplan beim alten Stand."""
+        vorher = verbindung.ausfaelle()
+        await self.async_aktualisieren(grund, holen=True)
+        if verbindung.ausfaelle() == vorher or self._nachgeholt >= verbindung.NACHHOLEN_MAX:
+            return
+        if not self._abmelden:  # inzwischen beendet
+            return
+        self._nachgeholt += 1
+        self._nachholen_weg()
+        self._nachholen_ab = async_call_later(self.hass, verbindung.NACHHOLEN_S, self._nachholen)
+
+    async def _nachholen(self, _jetzt: Any = None) -> None:
+        self._nachholen_ab = None
+        await self._alles_holen("Nachgeholt nach Verbindungsabbruch")
+
+    def _nachholen_weg(self) -> None:
+        if self._nachholen_ab:
+            self._nachholen_ab()
+            self._nachholen_ab = None
 
     # ------------------------------------------------------------------ Lauf
 
@@ -368,9 +396,10 @@ class KKLeistungen:
                     ordner = await quellen.webdav_ordner_finden(self.hass, zugang)
                 except Exception as err:  # noqa: BLE001 – Suche ist ein Komfort
                     meldungen.append(f"Synology Drive: Ordnersuche fehlgeschlagen ({err})")
-                    ordner = []
-                self.daten["drive_gefunden"] = {"zeit": dt_util.now().isoformat(timespec="seconds"), "ordner": ordner,
-                                                "v": quellen.ORDNER_SUCHE_VERSION}
+                    ordner = list(gemerkt.get("ordner") or [])  # nicht merken – beim nächsten Abruf neu suchen
+                else:
+                    self.daten["drive_gefunden"] = {"zeit": dt_util.now().isoformat(timespec="seconds"),
+                                                    "ordner": ordner, "v": quellen.ORDNER_SUCHE_VERSION}
             if not ordner:
                 self.status["quellen"]["drive"] = {"zustand": "keine passenden Ordner gefunden",
                                                    "name": zugang.get("titel"), "ordnerstruktur": zentral is not None}

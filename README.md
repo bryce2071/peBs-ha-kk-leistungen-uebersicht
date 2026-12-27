@@ -18,6 +18,9 @@ Synology Drive (WebDAV), mailbox (IMAP). German user interface. Not medical advi
 > **Start von Home Assistant (ab 1.14.2):** Neu eingelesen wird erst, wenn Home Assistant fertig gestartet ist – so hält das
 > Einlesen den Start nicht auf. Ein paar Minuten danach ist alles aktuell.
 
+> **Verbindung getrennt (ab 1.18.1):** Trennt die NAS oder Paperless die Verbindung, wird es gleich noch zweimal versucht
+> und bei längerem Ausfall zehn Minuten später noch einmal (höchstens dreimal).
+
 ## Funktionen
 
 - **Hochladen über [peBs Assistent](https://github.com/bryce2071/peBs-Assistent)** (falls eingerichtet): „Hochladen“,

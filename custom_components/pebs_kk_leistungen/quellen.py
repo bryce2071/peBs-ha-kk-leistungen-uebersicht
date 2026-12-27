@@ -36,6 +36,7 @@ from .const import (
     WEBDAV_DOMAIN,
     ZEITLIMIT_S,
 )
+from .verbindung import nochmal
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -129,6 +130,7 @@ def _kopf(zugang: dict[str, Any], json: bool = True) -> dict[str, str]:
     return k
 
 
+@nochmal
 async def _json(session: Any, url: str, kopf: dict[str, str], params: dict[str, Any] | None = None) -> Any:
     async with asyncio.timeout(ZEITLIMIT_S):
         async with session.get(url, headers=kopf, params=params) as antwort:
@@ -217,6 +219,7 @@ async def paperless_inhalt(hass: HomeAssistant, zugang: dict[str, Any], dok_id: 
     return str((daten or {}).get("content") or "")
 
 
+@nochmal
 async def paperless_pdf(hass: HomeAssistant, zugang: dict[str, Any], dok_id: int, original: bool = True
                         ) -> bytes | None:
     """Original-PDF (mit Textpositionen); bei Scans die archivierte PDF mit Texterkennung."""
@@ -289,6 +292,7 @@ def _propfind_lesen(xml_text: str) -> list[dict[str, Any]]:
     return aus
 
 
+@nochmal
 async def _propfind(hass: HomeAssistant, zugang: dict[str, Any], pfad: str) -> list[dict[str, Any]] | None:
     import aiohttp  # noqa: PLC0415
 
@@ -354,8 +358,6 @@ ORDNER_START = ("/home/Drive", "/home", "")
 
 async def webdav_ordner_finden(hass: HomeAssistant, zugang: dict[str, Any], max_abfragen: int = 80) -> list[str]:
     """Ordner mit passenden Namen suchen (Synology Drive: „Meine Dateien“ liegt unter /home/Drive)."""
-    import aiohttp  # noqa: PLC0415
-
     wurzel = urlsplit(zugang["url"]).path.rstrip("/")
     gefunden: list[str] = []
     gesehen: set[str] = set()
@@ -370,7 +372,7 @@ async def webdav_ordner_finden(hass: HomeAssistant, zugang: dict[str, Any], max_
             abfragen += 1
             try:
                 eintraege = await _propfind(hass, zugang, pfad) or []
-            except (TimeoutError, aiohttp.ClientError, QuellenFehler):
+            except (TimeoutError, QuellenFehler):
                 continue
             for e in eintraege:
                 kind = e["pfad"].rstrip("/")
@@ -389,6 +391,7 @@ async def webdav_ordner_finden(hass: HomeAssistant, zugang: dict[str, Any], max_
     return gefunden[:12]
 
 
+@nochmal
 async def webdav_laden(hass: HomeAssistant, zugang: dict[str, Any], pfad: str) -> bytes | None:
     import aiohttp  # noqa: PLC0415
 

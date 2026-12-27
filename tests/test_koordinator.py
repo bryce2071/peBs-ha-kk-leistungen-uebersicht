@@ -349,3 +349,40 @@ def test_verbund_korrektur(kk):
     assert los(paperless_id=5)["posten"][0]["weg"]
     assert los(paperless_id=5, aktion="zurueck")["ok"] and not kk.daten["eingaben"]["dokumente_aus"]
     assert not los(paperless_id=6, aktion="weg")["ok"]
+
+
+def test_nach_verbindungsabbruch_wird_nachgeholt(kk, monkeypatch):
+    """Ab 1.18.1: War eine Quelle nicht erreichbar, zehn Minuten später noch einmal, höchstens NACHHOLEN_MAX-mal."""
+    from custom_components.pebs_kk_leistungen import verbindung
+
+    geplant, laeufe, weg = [], [], []
+
+    def spaeter(_hass, sekunden, aktion):
+        geplant.append((sekunden, aktion))
+        return lambda: weg.append(1)
+
+    kaputt = {"an": True}
+
+    async def lauf(grund, holen=True):
+        laeufe.append(grund)
+        if kaputt["an"]:
+            verbindung._stand["ausfaelle"] += 1
+
+    monkeypatch.setattr(koordinator, "async_call_later", spaeter)
+    monkeypatch.setattr(kk, "async_aktualisieren", lauf)
+    kk._abmelden = [lambda: None]
+    asyncio.run(kk._zeitplan())
+    for _ in range(10):  # dauerhaft kaputt: nicht endlos
+        if len(geplant) == len(laeufe):
+            asyncio.run(geplant[-1][1]())
+    assert len(geplant) == verbindung.NACHHOLEN_MAX and len(laeufe) == verbindung.NACHHOLEN_MAX + 1
+    assert geplant[0][0] == verbindung.NACHHOLEN_S
+    # Neuer Zeitplan zählt von vorn; klappt das Nachholen, ist Schluss
+    asyncio.run(kk._zeitplan())
+    kaputt["an"] = False
+    asyncio.run(geplant[-1][1]())
+    assert len(geplant) == verbindung.NACHHOLEN_MAX + 1 and kk._nachholen_ab is None
+    # Beendet: nichts mehr planen
+    kaputt["an"], kk._abmelden = True, []
+    asyncio.run(kk._zeitplan())
+    assert len(geplant) == verbindung.NACHHOLEN_MAX + 1
