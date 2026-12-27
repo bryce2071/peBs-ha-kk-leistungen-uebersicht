@@ -36,6 +36,7 @@ from .const import (
     DIENST_DOKUMENT_ENTFERNEN,
     DIENST_DOKUMENT_PERSON,
     DIENST_EINTRAG_ERLEDIGT,
+    DIENST_VERBUND_DOKUMENTE,
     DIENST_ERKRANKUNG,
     DIENST_HINWEIS_ANTWORT,
     DIENST_KOMMUNIKATION,
@@ -252,6 +253,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         return await (await _erlaubt(hass, call)).async_eintrag_erledigt(d["ziel"], d["auftrag"], d["grund"],
                                                                          d["antwort"], d["rueckgaengig"], d["ziele"])
 
+    async def _verbund_dokumente(call: ServiceCall) -> ServiceResponse:
+        return (await _erlaubt(hass, call)).verbund_dokumente(call.data["bezuege"])
+
     def anmelden(name: str, funktion: Any, schema: vol.Schema | None, antwort: SupportsResponse) -> None:
         hass.services.async_register(DOMAIN, name, funktion, schema=schema, supports_response=antwort)
 
@@ -277,6 +281,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     anmelden(DIENST_ZZ_BELEG_LOESCHEN, _zz_beleg_loeschen, SCHEMA_ID, optional)
     anmelden(DIENST_HINWEIS_ANTWORT, _hinweis_antwort, SCHEMA_HINWEIS_ANTWORT, optional)
     anmelden(DIENST_EINTRAG_ERLEDIGT, _eintrag_erledigt, SCHEMA_EINTRAG_ERLEDIGT, optional)
+    anmelden(DIENST_VERBUND_DOKUMENTE, _verbund_dokumente,
+             vol.Schema({vol.Required("bezuege"): vol.All(cv.ensure_list, [cv.string])}), nur)
 
     websocket_api.async_register_command(hass, ws_daten)
     websocket_api.async_register_command(hass, ws_abonnieren)

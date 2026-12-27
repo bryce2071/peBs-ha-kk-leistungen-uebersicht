@@ -619,6 +619,16 @@
         }
       }
     },
+    "verbund_dokumente": {
+      "name": "Network: documents",
+      "description": "For peBs Assistent (“processed and forwarded to”): the section a document is in here – no amounts or contents.",
+      "fields": {
+        "bezuege": {
+          "name": "References",
+          "description": "List, e.g. paperless:123"
+        }
+      }
+    },
     "eintrag_erledigt": {
       "name": "Tick off a notice (for peBs Assistent)",
       "description": "Called by peBs Assistent when Claude should tick off a notice because you said in your question that it is done for you – with “rueckgaengig” open again.",

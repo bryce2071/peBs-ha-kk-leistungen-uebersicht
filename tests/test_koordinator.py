@@ -321,3 +321,15 @@ def test_dokument_ansehen(kk):
     daten, typ, _name = asyncio.run(kk.async_dokument(doks["datei:au.txt"]["ansicht"]))
     assert typ.startswith("text/plain")
     assert asyncio.run(kk.async_dokument("unbekannt")) is None
+
+
+def test_verbund_dokumente_ohne_gesundheitsdaten(kk):
+    kk.daten["dokumente"].update({
+        "paperless:5": {"key": "paperless:5", "art": "leistungsauskunft", "titel": "Geheimer Titel"},
+        "paperless:6": {"key": "paperless:6", "art": "krankmeldung", "titel": "Geheimer Titel"},
+        "paperless:7": {"key": "paperless:7", "art": "irrelevant"}})
+    kk.daten["eingaben"]["dokumente_aus"] = ["paperless:5"]
+    r = kk.verbund_dokumente(["paperless:5", "paperless:6", "paperless:7", "paperless:8", "dokument:d1"])
+    assert [(t["bezug"], t["titel"]) for t in r["treffer"]] == [
+        ("paperless:5", "Dokumente · Leistungsauskunft"), ("paperless:6", "Krankmeldungen")]
+    assert "ausgeblendet" in r["treffer"][0]["text"] and "Geheim" not in str(r)

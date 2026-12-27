@@ -412,6 +412,13 @@ hinweis_antwort:
       selector:
         date:
 
+verbund_dokumente:
+  fields:
+    bezuege:
+      required: true
+      selector:
+        object:
+
 eintrag_erledigt:
   fields:
     ziel:

@@ -57,6 +57,10 @@
 - Ab 1.14.0 meldet die Integration Antworten auf Hinweise an `pebs_assistent.verbund_status` (nur Prüfsumme,
   neutraler Titel, Schlüssel, Stand – siehe „Hinweise abhaken“) und bietet `eintrag_erledigt` (Claude hakt ab).
 
+- Ab 1.15.0 Dienst `verbund_dokumente` (`koordinator.verbund_dokumente`): für „Verarbeitet und weitergeleitet an“ im peBs
+  Assistenten (ab 1.85.0) nur Bereich und Art des Dokuments, sonst nichts. Sprung `?pebs_kk=<Reiter>` (`_sprungLesen`).
+  Test: `test_verbund_dokumente_ohne_gesundheitsdaten`.
+
 ## Hinweise abhaken (ab 1.14.0)
 
 - Wunsch des Nutzers: Hinweise im Stil der anderen peBs-Integrationen, mit den Antworten von „Zu tun“ im peBs

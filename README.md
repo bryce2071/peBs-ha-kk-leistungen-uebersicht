@@ -148,6 +148,7 @@ schicken. Sie wird einmal im Jahr aktualisiert und reicht bis zu 10 Jahre zurüc
 | `zuzahlung_jahr_speichern` | Einnahmen, Haushalt, „chronisch krank“, Quelle der Zuzahlungen und Stand des Antrags eines Jahres |
 | `zuzahlung_beleg_speichern`, `zuzahlung_beleg_loeschen` | eigene Belege über Zuzahlungen (ohne Betrag: aus Preis bzw. Tagen ausgerechnet) |
 | `hinweis_antwort` | Zustand eines Hinweises (`id`, `status` wie „Zu tun“ im peBs Assistenten, bei `spaeter` der Tag) – `offen` nimmt die Antwort zurück |
+| `verbund_dokumente` | ab 1.15.0 für „Verarbeitet und weitergeleitet an“ im peBs Assistenten: Bereich je Dokument, keine Gesundheitsdaten (nur Antwort) |
 | `eintrag_erledigt` | für den peBs Assistenten: Claude hakt einen Hinweis laut Rückfrage ab (`ziel` = `hinweis:<id>`, mit `rueckgaengig` zurück) |
 
 ## So wird gerechnet

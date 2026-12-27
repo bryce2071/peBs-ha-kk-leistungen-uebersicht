@@ -83,6 +83,7 @@ LEER: dict[str, Any] = {
     "antworten": {},  # ab 1.14.0: Hinweis-Kennung → Antwort (Zustand wie „Zu tun“ im peBs Assistenten)
 }
 VERBUND_ZENTRALE = ("pebs_assistent", "verbund_status")
+VERBUND_KARTE = "custom:pebs-kk-leistungen-karte"
 ORTE_S = 15 * 60  # Fundstellen der Karten anderer peBs-Integrationen (Links unter Hinweisen) so lange merken
 ANSEHEN = ("datei", "paperless", "drive")  # Dokumente aus diesen Quellen zeigt die Karte (Dienst Dokument ansehen)
 _UNWICHTIG = ("irrelevant", "fehler")
@@ -732,6 +733,23 @@ class KKLeistungen:
                 "schluessel": wg_schluessel(NAME, f"hinweis:{hid}"), "bezuege": []}, blocking=True)
         except Exception as err:  # noqa: BLE001 – die Zentrale darf hier nichts kaputt machen
             _LOGGER.debug("peBs-Verbund: Melden an die Zentrale fehlgeschlagen: %s", err)
+
+    def verbund_dokumente(self, bezuege: list[str]) -> dict[str, Any]:
+        """Ab 1.15.0 für „Verarbeitet und weitergeleitet an“ im peBs Assistenten: ob und als was ein Dokument hier
+        geführt wird – nur Bereich und Art, keine Gesundheitsdaten, keine Person."""
+        aus = set(self.daten["eingaben"].get("dokumente_aus") or [])
+        treffer = []
+        for b in dict.fromkeys(bezuege):
+            d = self.daten["dokumente"].get(b) if b.startswith("paperless:") else None
+            if not d or d.get("art") in _UNWICHTIG:
+                continue
+            krank = d.get("art") == "krankmeldung"
+            art = erkennen.ARTEN.get(d.get("art"), "Dokument")
+            treffer.append({"art": "dokument", "id": b, "titel": "Krankmeldungen" if krank else f"Dokumente · {art}",
+                            "text": "ausgeblendet – zählt nicht" if b in aus else "", "bezug": b,
+                            "link": {"karte": VERBUND_KARTE,
+                                     "parameter": {"pebs_kk": "krankmeldungen" if krank else "dokumente"}}})
+        return {"ok": True, "name": NAME, "karte": VERBUND_KARTE, "treffer": treffer}
 
     async def async_dokument(self, kennung: str) -> tuple[bytes, str, str] | None:
         """Inhalt eines Dokuments zum Ansehen in der Karte (ab 1.14.0) – nur Dokumente, die die Integration kennt;
