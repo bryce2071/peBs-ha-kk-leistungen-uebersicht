@@ -363,3 +363,13 @@
   Karte nicht mitzählt.
 - Hier: `_cz(...ids)` (Zahl je Eintrag bzw. Summe eines Bereichs), Reiter über `claudeJeReiter` (ältere Fragen ohne Reiter bei „Übersicht“). Einträge: Hinweise (`hinweis:`), Erkrankungen (`_erkrankung:e:…`), Medikamente (`_medikament:m:…`), Ärzte (`_arzt:a:…`), Krankmeldungen (`km:`), Kommunikation (`komm:`), Dokumente (`dok:`). Bereiche: „Hinweise“ (offene) und Zurückgestellt/Erledigt. Hilfe: Punkt „Fragen an Claude als orange Zahl“ in „Wichtig zu wissen“.
 - Neue Einträge mit „Claude fragen“ bekommen die Zahl ebenso, neue Bereiche die Summe ihrer Einträge.
+
+## Veröffentlichung: Lizenz, Haftungsausschluss, keine echten Daten
+
+Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgelegt):
+
+- Lizenz MIT (Datei `LICENSE`). Die README endet mit dem Abschnitt „Haftungsausschluss“ (privates Hobbyprojekt,
+  kostenlos und ohne Gewähr, Nutzung auf eigene Gefahr, darunter eine englische Zeile) – beim Überarbeiten der
+  README stehen lassen.
+- Tests, Beispiele und Kommentare nur mit erfundenen Namen und Orten (z. B. „Musterstadt“): keine echten Namen,
+  Adressen, Koordinaten, Kennzeichen, Vertrags- oder Versichertennummern, Zugangsdaten oder Messwerte.
