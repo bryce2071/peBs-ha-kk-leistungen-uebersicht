@@ -11,6 +11,12 @@
 - Ohne neue Nummer gibt es kein Release, und der Marketplace in Home Assistant bietet kein Update an; die Action schlägt dann fehl. Tags und Releases nicht von Hand anlegen oder verschieben.
 - In Home Assistant installieren: warten, bis GitHub das Release in der Liste zeigt (`gh api repos/bryce2071/peBs-ha-kk-leistungen-uebersicht/releases --jq '.[0].tag_name'`), dann im Marketplace `update_information` und `download` für dieses Repo, danach Home Assistant neu starten.
 
+## Erklärungen in der Karte
+
+- Jede neue oder geänderte Funktion auch in den zugeklappten Erklärungen der Karte beschreiben – „Wichtig zu wissen“ (`_hilfeAllgemein`, nach den Personen) und „So funktioniert's“ des betroffenen Reiters (`_hilfeTab`, Schlüssel = Reiter) –, damit man sie später nachlesen kann. Beim Drucken sind sie ausgeblendet.
+- Auf jeder beteiligten Seite: Nutzt eine Funktion eine andere peBs-Integration (z. B. Hochladen über den peBs Assistenten), auch dort in deren Karte erklären.
+- Baustein `_hilfe(key, titel, punkte, nachsatz)`: `<details class="pebs-hilfe" data-hilfe="…">`, leere Punkte fallen weg; Aufgeklapptes bleibt beim Neuzeichnen offen (`_hilfeOffen`). Eingebaut am 7.12.2026 (1.1.0).
+
 ## Datenschutz (Gesundheitsdaten!)
 
 - Das Repo ist öffentlich: keine echten Namen, Versichertennummern, Diagnosen, Medikamente, Praxen, Adressen, Nummern oder Dokumenttexte in Code, Tests, Kommentaren oder Commits – auch nicht „anonymisiert“ nachgebaut. Beispiele in `tests/beispiele.py` sind frei erfunden.
@@ -23,7 +29,7 @@
   (Belastungsgrenze je Jahr für den Haushalt, anrechenbare Zuzahlungen, Doppelte zwischen Kassendaten und eigenen
   Belegen, Zuzahlung aus Preis/Tagen, Frist, Schätzung, Hinweise; Werte je Jahr und Regeln mit Quelle in `wissen.py`:
   `ZUZAHLUNG_WERTE`, `ZUZAHLUNG_REGELN` – jedes Jahr um die neuen Werte ergänzen, 2027 Kinder-Wert vorbehaltlich).
-- Home-Assistant-Teil: `koordinator.py` (Abläufe, Speicher, Personen, Dienste), `quellen.py` (Ordner, Paperless, WebDAV, IMAP), `__init__.py` (Dienste, Websocket `pebs_kk_leistungen/daten` und `/abonnieren`, Hochladen), `config_flow.py`, `sensor.py`, `button.py`, `calendar.py`, `diagnostics.py`, Karte in `frontend/`.
+- Home-Assistant-Teil: `koordinator.py` (Abläufe, Speicher, Personen, Dienste), `quellen.py` (Ordner, Paperless, WebDAV, IMAP), `__init__.py` (Dienste, Websocket `pebs_kk_leistungen/daten` und `/abonnieren`, Hochladen), `config_flow.py`, `sensor.py`, `button.py`, `calendar.py` (Kalender „Gesundheit“: Einträge einmal je neuem Ergebnis im Hintergrund über `kalender.eintraege`, Termine nur für die gerade gebrauchten – sonst stockt Home Assistant bei einigen tausend Einträgen; seit 1.2.1), `diagnostics.py`, Karte in `frontend/`.
 - Drive-Ordner ab 1.8.0 zentral: `ablageorte.py` (gleiche Datei in peBs Kontoauszüge, Versicherungen und Strom & Wasser
   – dort mitziehen) fragt `pebs_ordnerstruktur.ablageorte` nach den Ordnern der Themen in `const.DRIVE_THEMEN`;
   eingetragene Ordner kommen dazu, die eigene Namenssuche nur ohne beides. `quellen.webdav_liste` überspringt fehlende
