@@ -150,6 +150,18 @@
   `data-pebs-x="aus"` – für Felder mit eigenem Knopf zum Leeren: die Suche oben (`.suche`, eigener Knopf `data-aktion="suche-leeren"`).
 - Erklärt zugeklappt unter „Wichtig zu wissen“ (Punkt „✕ zum Leeren“).
 
+## Hochladen über den peBs Assistenten (ab 1.2.0, gebaut am 7.12.2026)
+
+- Wunsch des Nutzers: Jede Hochladen-Möglichkeit der peBs-Karten springt in den peBs Assistenten, Aufgaben nach dem
+  Hochladen werden dort erledigt, immer mit Link zurück. Ist er da (`_assistentDa()`: `window.pebsAssistent` und Dienste
+  `pebs_assistent`, nicht `_assistentAus`), führen „Hochladen“ und „AU-Bescheinigung hochladen“ (Aktion `zu-hochladen`)
+  sowie in die Ablage gezogene Dateien über `_zumAssistenten(dateien)` zu `window.pebsAssistent.oeffnen` mit
+  `ziel: "krankenkasse"`, `zurueck` (diese Seite), `zurueckText` „Zurück zu den Krankenkassenleistungen“ und `herkunft`.
+  Der Assistent gibt das Dokument nach Paperless gleich hierher weiter (dort `ZIELE_SOFORT`,
+  `posteingang.sofort_weitergeben`).
+- Ohne Assistenten (oder wenn der Sprung scheitert) lädt die Karte selbst hoch wie bisher. Ändern sich `oeffnen` oder
+  die Upload-Felder im Assistenten, hier mitziehen (README im Repo peBs-Assistent, „Für andere peBs-Karten“).
+
 ## peBs-Verbund (ab 1.13.0)
 
 - Zentrale im peBs Assistenten (ab 1.69.0, Beschreibung dort in `docs/verbund.md`). Gesundheitsdaten gehen nicht an
