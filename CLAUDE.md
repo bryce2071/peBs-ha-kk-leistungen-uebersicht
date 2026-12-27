@@ -194,7 +194,8 @@
 
 ## Getrennte Verbindungen zur NAS (ab 1.18.1, gemeinsamer Baustein)
 
-- `verbindung.py` ist in peBs Strom & Wasser und Krankenkassenleistungen gleich (Änderungen in beiden mitziehen). Anlass
+- `verbindung.py` ist in peBs Strom & Wasser, Krankenkassenleistungen, Kontoauszüge und Versicherungen gleich (bis auf den
+  ersten Satz; Änderungen in allen vier mitziehen). Anlass
   (27.12.2026): Kurz nach dem Start trennte die NAS Verbindungen; aiohttp wiederholt PROPFIND nicht von selbst, und
   `aiohttp.ClientError` ist kein `OSError` – die Drive-Ordner blieben bis zum nächsten Zeitplan ungelesen.
 - `@nochmal` an jedem lesenden Abruf in `quellen.py` (neue ebenso): bis zu drei Versuche (`PAUSEN_S`), dann
