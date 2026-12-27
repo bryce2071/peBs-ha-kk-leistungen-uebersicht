@@ -77,7 +77,7 @@ def _aufraeumen(hass: HomeAssistant, entry: ConfigEntry, k: KKLeistungen, aktiv:
                 continue
             key = ident.split("__", 1)[1]
             if key not in aktiv:
-                dreg.async_update_device(g.id, remove_config_entry_id=entry.entry_id)
+                dreg.async_remove_device(g.id)
             elif namen.get(key) and g.name != f"{NAME} – {namen[key]}" and not g.name_by_user:
                 dreg.async_update_device(g.id, name=f"{NAME} – {namen[key]}")
 

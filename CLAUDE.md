@@ -131,3 +131,7 @@
   `_dubletteFrageHtml` (dort in der CLAUDE.md: „Dubletten ab“).
 - Diese Regel ist hier nur festgehalten. Was es in dieser Integration schon gegen Doppeltes gibt, steht oben; bei der
   nächsten passenden Änderung angleichen. Verlangt eine Regel oben ausdrücklich ein OK vor dem Löschen, vorher fragen.
+
+## Home-Assistant-Schnittstellen
+
+- **Geräte entfernen:** `dreg.async_remove_device(id)`; `remove_config_entry_id` entfällt mit Home Assistant 2027.8.
