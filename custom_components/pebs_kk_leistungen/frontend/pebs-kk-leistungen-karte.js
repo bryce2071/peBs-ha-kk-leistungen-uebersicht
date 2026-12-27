@@ -5,7 +5,7 @@
  * Tooltip und Tabellenansicht zu jedem Diagramm.
  * Optionen: tab (Start-Reiter), person (Schlüssel oder person.xyz), titel.
  */
-const VERSION = "1.15.0";
+const VERSION = "1.16.0";
 const DOMAIN = "pebs_kk_leistungen";
 const HERKUNFT = "peBs Krankenkassenleistungen";
 const STATUS_SENSOR = "sensor.pebs_kk_status";
@@ -2924,6 +2924,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
 
   _hilfeAllgemein() {
     return this._hilfe("allgemein", "Wichtig zu wissen", [
+      "<b>Im peBs Assistenten korrigieren</b> (neu in 1.16): Dort steht unter jedem Dokument „Verarbeitet und weitergeleitet an“. „Gehört nicht zur Krankenkasse“ blendet ein Dokument hier aus. Rückgängig geht an derselben Stelle.",
       "<b>Im peBs Assistenten sichtbar (neu in 1.15):</b> Klappst du dort ein Dokument auf, steht unter „Verarbeitet und weitergeleitet an“, ob und als was es hier geführt wird (z. B. Dokumente · Leistungsauskunft oder Krankmeldungen). „Öffnen“ springt in den Reiter. Diagnosen, Medikamente und Personen gibt diese Integration dafür nicht weiter.",
       "<b>Nach einem Neustart (neu in 1.14.2):</b> Neu eingelesen wird erst, wenn Home Assistant fertig gestartet ist – ein paar Minuten danach ist alles aktuell. So hält das Einlesen den Start nicht auf.",
       "<b>Hinweise abhaken (neu in 1.14):</b> Jeder Hinweis hat dieselben Antworten wie „Zu tun“ im peBs Assistenten: links der Kreis zum Abhaken (erledigt), darunter die Auswahl mit „zu prüfen“, „zu klären“, „wartet auf Antwort“, „später …“ (bis zu einem Tag zurückstellen) und den Abschlüssen „erledigt“, „nichts zu tun“, „nein – mache ich nicht“ und „ignoriert“. Nach jeder Änderung steht oben eine Meldung mit <b>Rückgängig</b>. Abgeschlossene Hinweise stehen zugeklappt unter „Erledigt“, zurückgestellte unter „Zurückgestellt“ – ab dem Tag wieder oben, mit „wieder da“. Ändert sich die Sache (neue Leistungsauskunft, ein Krankheitsfall geht über 6 Wochen, ein neues Jahr), kommt ein neuer Hinweis, auch wenn der alte abgehakt ist.",

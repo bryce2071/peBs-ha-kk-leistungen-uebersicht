@@ -37,6 +37,7 @@ from .const import (
     DIENST_DOKUMENT_PERSON,
     DIENST_EINTRAG_ERLEDIGT,
     DIENST_VERBUND_DOKUMENTE,
+    DIENST_VERBUND_KORREKTUR,
     DIENST_ERKRANKUNG,
     DIENST_HINWEIS_ANTWORT,
     DIENST_KOMMUNIKATION,
@@ -256,6 +257,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async def _verbund_dokumente(call: ServiceCall) -> ServiceResponse:
         return (await _erlaubt(hass, call)).verbund_dokumente(call.data["bezuege"])
 
+    async def _verbund_korrektur(call: ServiceCall) -> ServiceResponse:
+        return await (await _erlaubt(hass, call)).async_verbund_korrektur(dict(call.data))
+
     def anmelden(name: str, funktion: Any, schema: vol.Schema | None, antwort: SupportsResponse) -> None:
         hass.services.async_register(DOMAIN, name, funktion, schema=schema, supports_response=antwort)
 
@@ -283,6 +287,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     anmelden(DIENST_EINTRAG_ERLEDIGT, _eintrag_erledigt, SCHEMA_EINTRAG_ERLEDIGT, optional)
     anmelden(DIENST_VERBUND_DOKUMENTE, _verbund_dokumente,
              vol.Schema({vol.Required("bezuege"): vol.All(cv.ensure_list, [cv.string])}), nur)
+    anmelden(DIENST_VERBUND_KORREKTUR, _verbund_korrektur, vol.Schema({vol.Optional("aktion", default="stand"): cv.string, vol.Optional("dokument"): vol.Any(None, cv.string),
+                         vol.Optional("paperless_id"): vol.Any(None, vol.Coerce(int)), vol.Optional("id"): vol.Any(None, cv.string),
+                         vol.Optional("wert"): vol.Any(None, cv.string), vol.Optional("angaben"): dict}), optional)
 
     websocket_api.async_register_command(hass, ws_daten)
     websocket_api.async_register_command(hass, ws_abonnieren)

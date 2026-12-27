@@ -139,6 +139,7 @@ schicken. Sie wird einmal im Jahr aktualisiert und reicht bis zu 10 Jahre zurüc
 |---|---|
 | `aktualisieren`, `neu_einlesen` | Quellen durchsuchen und auswerten |
 | `daten`, `diagnose`, `probelauf` | Auswertung abrufen, Zählwerte prüfen, Text testweise auswerten |
+| `verbund_korrektur` | ab 1.16.0: Dokument aus dem peBs Assistenten heraus zurücknehmen, ändern oder wieder zählen |
 | `datei_importieren` | PDF aus einem freigegebenen Ordner übernehmen |
 | `person_speichern` | Person anlegen, umbenennen, verknüpfen, zusammenführen, löschen |
 | `medikament_speichern`, `erkrankung_speichern` | eigene Angaben (Anwendung, Name, Notiz, ausblenden) |

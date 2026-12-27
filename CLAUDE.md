@@ -111,3 +111,9 @@
 
 - Jeder Knopf, der Zeilen nachlädt („Weitere zeigen“, „Alle … zeigen“), bekommt das Attribut `data-pebs-weiter` (bei
   Umschaltern nur zugeklappt). `PebsPosition` hält dann fest, was über dem Knopf steht; die neuen Zeilen wachsen nach unten.
+
+## Korrigieren aus dem peBs Assistenten (ab 1.16.0)
+
+- Dienst `verbund_korrektur` (Vertrag: `docs/verbund.md` im Repo peBs-Assistent, Punkt 9; `aktion` stand | weg | zurueck |
+  aendern | annehmen, `paperless_id`/`dokument`, `id`, `wert`). „Gehört nicht zur Krankenkasse“ blendet ein Dokument hier aus. Code: `koordinator.async_verbund_korrektur` über `dokumente_aus`.
+  Die Karte des Assistenten zeigt die Knöpfe unter „Verarbeitet und weitergeleitet an“ – ändern sich Felder, dort mitziehen.

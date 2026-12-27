@@ -751,6 +751,25 @@ class KKLeistungen:
                                      "parameter": {"pebs_kk": "krankmeldungen" if krank else "dokumente"}}})
         return {"ok": True, "name": NAME, "karte": VERBUND_KARTE, "treffer": treffer}
 
+    async def async_verbund_korrektur(self, d: dict[str, Any]) -> dict[str, Any]:
+        """Dienst ``verbund_korrektur`` (Vertrag in docs/verbund.md des peBs Assistenten): stand, weg (zählt hier
+        nicht), zurueck – für genau ein Paperless-Dokument (ab 1.16.0)."""
+        dk = f"paperless:{d['paperless_id']}" if d.get("paperless_id") else ""
+        weg = dk in (self.daten["eingaben"].get("dokumente_aus") or [])
+        da = bool(dk) and (weg or bool(self.verbund_dokumente([dk])["treffer"]))
+        aktion = d.get("aktion") or "stand"
+        if aktion == "stand":
+            return {"ok": True, "name": NAME, "annehmen": "", "posten": [{
+                "id": dk, "titel": "Krankenkassen-Dokument", "weg": weg, "text": "zählt nicht mit" if weg else "",
+                "weg_text": "Gehört nicht zur Krankenkasse"}] if da else []}
+        if not da:
+            return {"ok": False, "fehler": "Dieses Dokument kennt die Krankenkassen-Übersicht nicht."}
+        if aktion not in ("weg", "zurueck"):
+            return {"ok": False, "fehler": f"Unbekannte Aktion „{aktion}“."}
+        await self.async_dokument_aus(dk, aktion == "weg")
+        return {"ok": True, "text": "Zählt in der Krankenkassen-Übersicht nicht mehr." if aktion == "weg" else
+                "Zählt in der Krankenkassen-Übersicht wieder."}
+
     async def async_dokument(self, kennung: str) -> tuple[bytes, str, str] | None:
         """Inhalt eines Dokuments zum Ansehen in der Karte (ab 1.14.0) – nur Dokumente, die die Integration kennt;
         aus Paperless und Synology Drive über deren Integrationen geholt. Antwort (Daten, Inhaltstyp, Name)."""

@@ -333,3 +333,19 @@ def test_verbund_dokumente_ohne_gesundheitsdaten(kk):
     assert [(t["bezug"], t["titel"]) for t in r["treffer"]] == [
         ("paperless:5", "Dokumente · Leistungsauskunft"), ("paperless:6", "Krankmeldungen")]
     assert "ausgeblendet" in r["treffer"][0]["text"] and "Geheim" not in str(r)
+
+
+def test_verbund_korrektur(kk):
+    """Ab 1.16.0: im peBs Assistenten zurücknehmen und wieder zählen."""
+    kk.daten["dokumente"]["paperless:5"] = {"key": "paperless:5", "art": "leistungsauskunft", "titel": "Geheimer Titel"}
+
+    def los(**d):
+        return asyncio.run(kk.async_verbund_korrektur(d))
+
+    assert los(paperless_id=5)["posten"][0]["weg"] is False and los(paperless_id=6)["posten"] == []
+    assert "Geheim" not in str(los(paperless_id=5))
+    assert los(paperless_id=5, aktion="weg")["ok"] and "paperless:5" in kk.daten["eingaben"]["dokumente_aus"]
+    kk.daten["dokumente"].setdefault("paperless:5", {"key": "paperless:5", "art": "leistungsauskunft"})
+    assert los(paperless_id=5)["posten"][0]["weg"]
+    assert los(paperless_id=5, aktion="zurueck")["ok"] and not kk.daten["eingaben"]["dokumente_aus"]
+    assert not los(paperless_id=6, aktion="weg")["ok"]
