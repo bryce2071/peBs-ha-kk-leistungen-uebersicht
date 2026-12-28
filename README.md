@@ -23,7 +23,7 @@ Synology Drive (WebDAV), mailbox (IMAP). German user interface. Not medical advi
 
 ## Funktionen
 
-- **Hochladen über [peBs Assistent](https://github.com/bryce2071/peBs-Assistent)** (falls eingerichtet): „Hochladen“,
+- **Hochladen über [peBs Assistent](https://github.com/bryce2071/peBs-ha-assistent)** (falls eingerichtet): „Hochladen“,
   „AU-Bescheinigung hochladen“ und abgelegte Dateien springen in dessen Upload, mit Link zurück. Der Assistent legt die
   Datei in Paperless ab und gibt sie nach der Texterkennung sofort hierher weiter; die Person wird erkannt (sonst am
   Dokument zuordnen). Ohne den Assistenten lädt die Karte selbst hoch.

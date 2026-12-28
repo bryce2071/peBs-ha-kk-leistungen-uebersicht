@@ -221,7 +221,7 @@
   Der Assistent gibt das Dokument nach Paperless gleich hierher weiter (dort `ZIELE_SOFORT`,
   `posteingang.sofort_weitergeben`).
 - Ohne Assistenten (oder wenn der Sprung scheitert) lädt die Karte selbst hoch wie bisher. Ändern sich `oeffnen` oder
-  die Upload-Felder im Assistenten, hier mitziehen (README im Repo peBs-Assistent, „Für andere peBs-Karten“).
+  die Upload-Felder im Assistenten, hier mitziehen (README im Repo peBs-ha-assistent, „Für andere peBs-Karten“).
 
 ## peBs-Verbund (ab 1.13.0)
 
@@ -310,7 +310,7 @@
 
 ## Korrigieren aus dem peBs Assistenten (ab 1.16.0)
 
-- Dienst `verbund_korrektur` (Vertrag: `docs/verbund.md` im Repo peBs-Assistent, Punkt 9; `aktion` stand | weg | zurueck |
+- Dienst `verbund_korrektur` (Vertrag: `docs/verbund.md` im Repo peBs-ha-assistent, Punkt 9; `aktion` stand | weg | zurueck |
   aendern | annehmen, `paperless_id`/`dokument`, `id`, `wert`). „Gehört nicht zur Krankenkasse“ blendet ein Dokument hier aus. Code: `koordinator.async_verbund_korrektur` über `dokumente_aus`.
   Die Karte des Assistenten zeigt die Knöpfe unter „Verarbeitet und weitergeleitet an“ – ändern sich Felder, dort mitziehen.
 
@@ -323,7 +323,7 @@
     (nebeneinander, am Handy untereinander). Nur dann eine Aufgabe.
   - Anderes Datum, anderer Betrag, andere Nummer oder eine andere Person im Haushalt: kein Doppel, keine Frage.
 - Dokumente (Paperless, Synology Drive) prüft und löscht nur peBs Assistent; hier geht es um die eigenen Einträge.
-  Vorbild: Repo peBs-Assistent, `dubletten_logik.py`, `dubletten.py`, in der Karte `_dublettenHtml` und
+  Vorbild: Repo peBs-ha-assistent, `dubletten_logik.py`, `dubletten.py`, in der Karte `_dublettenHtml` und
   `_dubletteFrageHtml` (dort in der CLAUDE.md: „Dubletten ab“).
 - Diese Regel ist hier nur festgehalten. Was es in dieser Integration schon gegen Doppeltes gibt, steht oben
   (Krankmeldungen: `krankmeldungen_zusammenfassen`, Zuzahlungen: `doppelte_finden`); bei der nächsten passenden
