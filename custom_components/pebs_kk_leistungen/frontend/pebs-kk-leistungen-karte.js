@@ -5,7 +5,7 @@
  * Tooltip und Tabellenansicht zu jedem Diagramm.
  * Optionen: tab (Start-Reiter), person (Schlüssel oder person.xyz), titel.
  */
-const VERSION = "1.18.2";
+const VERSION = "1.19.0";
 const DOMAIN = "pebs_kk_leistungen";
 const HERKUNFT = "peBs Krankenkassenleistungen";
 const STATUS_SENSOR = "sensor.pebs_kk_status";
@@ -1012,6 +1012,57 @@ class PebsFeld {
     });
   }
 }
+
+// ------------------------------------------------------------------ Auswahllisten von A bis Z (gleich in allen peBs-Karten)
+// Regel des Nutzers (30.12.2026): Auswahllisten sind alphabetisch von A bis Z sortiert – deutsch, Groß/klein egal, Umlaute
+// beim Grundbuchstaben, Zahlen nach ihrem Wert. Sortiert werden alle <datalist> (Vorschläge beim Tippen) und jedes
+// <select> mit dem Attribut data-pebs-az. Oben bleiben Einträge mit leerem Wert („alle“, „automatisch“, „bitte wählen“),
+// unten Einträge zum Neuanlegen (Wert beginnt mit „+“ oder „__“, oder ist „-“). Die Auswahl bleibt erhalten. Kein
+// data-pebs-az bekommen Listen mit eigener Reihenfolge: Zeiträume, Jahre, Sortierung, Zustand, Einheiten, Stufen.
+// Eine <datalist> mit eigener Reihenfolge bekommt data-pebs-az="aus".
+// Einbinden: PebsAz.anbinden(shadowRoot) – auch für Fenster mit eigener Wurzel; mehrfaches Anbinden schadet nicht.
+class PebsAz {
+  static vergleich(a, b) {
+    return String(a ?? "").localeCompare(String(b ?? ""), "de", { sensitivity: "base", numeric: true });
+  }
+
+  static ordnen(wurzel) {
+    for (const liste of wurzel.querySelectorAll("select[data-pebs-az], datalist")) {
+      if (liste.getAttribute("data-pebs-az") === "aus") continue;
+      const wahl = liste.tagName === "SELECT";
+      const vorher = wahl ? liste.value : null;
+      let bewegt = false;
+      for (const eltern of [liste, ...liste.querySelectorAll("optgroup")]) {
+        const alt = [...eltern.children].filter((o) => o.tagName === "OPTION");
+        if (alt.length < 2) continue;
+        const neu = alt.map((o, i) => {
+          const wert = o.hasAttribute("value") ? o.getAttribute("value") : o.textContent.trim();
+          const rang = !wahl ? 1 : wert === "" ? 0 : /^(\+|__)|^-$/.test(wert) ? 2 : 1;
+          return { o, i, rang, text: (wahl ? o.textContent : wert || o.textContent).trim() };
+        }).sort((a, b) => a.rang - b.rang || (a.rang === 1 ? PebsAz.vergleich(a.text, b.text) : 0) || a.i - b.i).map((x) => x.o);
+        if (neu.every((o, i) => o === alt[i])) continue;
+        const platz = alt.map((o) => { const p = document.createComment(""); eltern.replaceChild(p, o); return p; });
+        platz.forEach((p, i) => eltern.replaceChild(neu[i], p));
+        bewegt = true;
+      }
+      if (bewegt && wahl && liste.value !== vorher) liste.value = vorher;
+    }
+  }
+
+  static anbinden(wurzel) {
+    if (!wurzel || PebsAz.gebunden.has(wurzel) || typeof MutationObserver === "undefined") return;
+    PebsAz.gebunden.add(wurzel);
+    const beobachter = new MutationObserver(() => lauf());
+    const lauf = () => {
+      beobachter.disconnect(); // das eigene Umsortieren nicht wieder beobachten
+      try { PebsAz.ordnen(wurzel); } catch (_e) { /* eine Liste, die sich nicht sortieren lässt, bleibt, wie sie ist */ }
+      beobachter.observe(wurzel, { childList: true, subtree: true });
+    };
+    lauf();
+  }
+}
+PebsAz.gebunden = new WeakSet();
+// ------------------------------------------------------------------ Ende „Auswahllisten von A bis Z“
 
 // ------------------------------------------------------------------ ✕ zum Leeren (gleich in allen peBs-Karten)
 // Jedes Eingabe- und Suchfeld (Text, Zahl, Suche, E-Mail, Telefon, Passwort, mehrzeilig) zeigt rechts ein ✕, sobald etwas
@@ -2741,6 +2792,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
     PebsPosition.anbinden(this.shadowRoot);
     this._mk = new PebsMarkieren(this.shadowRoot, { tips: ".tooltip" });
     PebsLeeren.anbinden(this.shadowRoot); // ✕ zum Leeren in allen Eingabe- und Suchfeldern
+    PebsAz.anbinden(this.shadowRoot); // Auswahllisten von A bis Z
     PebsAktualisieren.anbinden(this.shadowRoot); // animierte Aktualisieren-Knöpfe
     this._tab = "uebersicht";
     this._person = "alle";
@@ -3036,6 +3088,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
       this._aktivePersonen.length > 1 ? "Personen trennt die Integration über die Versichertennummer; oben wählst du, wessen Daten du siehst." : "",
       "<b>Speichern:</b> Der gedrückte Knopf (Speichern, Anlegen) blinkt „Wird gespeichert …“ und zeigt danach „✓ Gespeichert“ – klappt es nicht, steht dort rot „✗ Nicht gespeichert“ mit dem Grund darunter. Klappt das Eingabefeld nach dem Speichern zu, steht der Stand an seiner Überschrift.",
       "<b>Markieren und kopieren:</b> Texte und Zahlen lange antippen (Handy, Tablet) oder mit der Maus ziehen bzw. doppelt klicken – dann wie gewohnt kopieren. Solange etwas markiert ist, aktualisiert sich die Karte nicht, damit die Markierung bleibt; danach holt sie es nach. In Diagrammen zeigt ein Tipp auf einen Balken, Punkt oder ein Stück die Werte in einem Zettel: Er bleibt stehen, bis du daneben tippst, lässt sich markieren und hat „Kopieren“ für alles.",
+      "<b>Auswahllisten von A bis Z (neu in 1.19):</b> Auswahllisten mit Namen – zum Beispiel Personen, Kategorien, Konten oder Gruppen – sind alphabetisch sortiert, ebenso die Vorschläge, die beim Tippen in einem Feld erscheinen. Umlaute stehen bei ihrem Grundbuchstaben (Ä bei A), Groß- und Kleinschreibung spielt keine Rolle. Einträge wie „alle“, „automatisch“ oder „bitte wählen“ bleiben oben, ein Eintrag zum Neuanlegen bleibt unten. Listen mit eigener Reihenfolge – Zeiträume, Jahre, Sortierung, Zustand, Einheiten – bleiben, wie sie sind.",
       "<b>✕ zum Leeren:</b> Steht in einem Such- oder Eingabefeld etwas, zeigt es rechts ein ✕ – in Suchfeldern immer, in den anderen Feldern, während du darin schreibst (am Rechner auch beim Darüberfahren). Ein Tipp darauf leert das Feld; ein Suchfeld leert sich, ohne dass die Tastatur aufgeht. Strg+Z holt den Text gleich danach zurück. Datum und Uhrzeit haben kein ✕.",
       "<b>Fragen an Claude als orange Zahl (neu in 1.18):</b> Hast du über „Claude fragen“ etwas gefragt, steht eine orange Zahl mit Sprechblase am Eintrag, am Bereich und am Reiter, an dem du gefragt hast – genauso links im Menü und oben am Tab. Sie zählt vom Absenden, bis du die Antwort gesehen hast (Eintrag aufklappen). Grau ist sie, wenn „Fragen an Claude“ im Balken über der Karte nicht mitzählt.",
       "<b>Zuletzt aktualisiert (neu in 1.17):</b> Beim ⟳ steht immer mit Datum und Uhrzeit, wann die Daten zuletzt geholt wurden. Drückst du darauf, dreht es sich, bis es fertig ist – danach steht dort die neue Zeit.",
@@ -4221,9 +4274,9 @@ class PebsKKLeistungenKarte extends HTMLElement {
     const nachB = zaehl((z) => z.b); const nachJ = zaehl((z) => String(z.d || "").slice(0, 4)); const nachQ = zaehl((z) => z.qa);
     const opt = (wert, text, an) => `<option value="${esc(wert)}" ${an ? "selected" : ""}>${esc(text)}</option>`;
     const filter = `<div class="filter">
-      <select data-filter="_filter.bereich">${opt("", `Alle Bereiche (${alle.length})`, !f.bereich)}${BEREICH_REIHE.filter((b) => nachB[b]).map((b) => opt(b, `${this._bName(b, true)} (${nachB[b]})`, f.bereich === b)).join("")}</select>
+      <select data-pebs-az data-filter="_filter.bereich">${opt("", `Alle Bereiche (${alle.length})`, !f.bereich)}${BEREICH_REIHE.filter((b) => nachB[b]).map((b) => opt(b, `${this._bName(b, true)} (${nachB[b]})`, f.bereich === b)).join("")}</select>
       <select data-filter="_filter.jahr">${opt("", "Alle Jahre", !f.jahr)}${Object.keys(nachJ).sort().reverse().map((j) => opt(j, `${j} (${nachJ[j]})`, f.jahr === j)).join("")}</select>
-      ${Object.keys(nachQ).length > 1 ? `<select data-filter="_filter.quelle">${opt("", "Alle Quellen", !f.quelle)}${Object.keys(nachQ).map((q) => opt(q, `${QUELLE_ART[q] || q} (${nachQ[q]})`, f.quelle === q)).join("")}</select>` : ""}
+      ${Object.keys(nachQ).length > 1 ? `<select data-pebs-az data-filter="_filter.quelle">${opt("", "Alle Quellen", !f.quelle)}${Object.keys(nachQ).map((q) => opt(q, `${QUELLE_ART[q] || q} (${nachQ[q]})`, f.quelle === q)).join("")}</select>` : ""}
       <input type="search" data-filter="_filter.text" data-fokus="ltext" placeholder="in der Liste filtern …" value="${esc(f.text)}">
       <button class="knopf flach klein" data-aktion="csv" title="Gefilterte Liste als CSV herunterladen"><ha-icon icon="mdi:file-delimited-outline"></ha-icon><span>CSV</span></button>
       <button class="knopf flach klein" data-aktion="drucken" title="Gefilterte Liste drucken"><ha-icon icon="mdi:printer-outline"></ha-icon></button>
@@ -4617,7 +4670,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
     const fach = (a.fachrichtungen || []).filter((x) => x.faelle);
     return `${fach.length ? this._karte("Fachrichtungen", this._balken(fach.map((x) => ({ name: x.name, wert: x.faelle })), { fmt: (v) => fmtZahl(v, 0), nameBreite: 230 })
         + this._tabelle(["Fachrichtung", "Fälle", "Praxen", "Rezepte", "zuletzt"], fach.map((x) => [esc(x.name), fmtZahl(x.faelle, 0), fmtZahl(x.aerzte, 0), fmtZahl(x.rezepte, 0), datum(x.letzter)])), "Behandlungsfälle je Fachrichtung – die Fachrichtung steht in der Arztnummer (LANR)") : ""}
-      <div class="filter"><select data-filter="_afilter.typ">${opt("", `alle (${alle.length})`)}${typen.map((x) => opt(x, `${x} (${alle.filter((y) => y.typ === x).length})`)).join("")}</select><span class="anzahl">${liste.length} Einträge</span></div>
+      <div class="filter"><select data-pebs-az data-filter="_afilter.typ">${opt("", `alle (${alle.length})`)}${typen.map((x) => opt(x, `${x} (${alle.filter((y) => y.typ === x).length})`)).join("")}</select><span class="anzahl">${liste.length} Einträge</span></div>
       <div class="aerzte">${liste.map((x) => this._arzt(x)).join("") || `<div class="leer klein">Keine Einträge</div>`}</div>`;
   }
 
@@ -4677,7 +4730,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
   _personAuswahl(name, gewaehlt = "", leerText = "automatisch") {
     const p = this._aktivePersonen;
     if (p.length < 2 && name !== "hochladen_person") return p.length === 1 ? `<input type="hidden" name="${name}" value="${esc(p[0].key)}">` : "";
-    return `<label>Person<select name="${name}"><option value="">${esc(leerText)}</option>${p.map((x) => `<option value="${esc(x.key)}" ${x.key === gewaehlt ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>`;
+    return `<label>Person<select data-pebs-az name="${name}"><option value="">${esc(leerText)}</option>${p.map((x) => `<option value="${esc(x.key)}" ${x.key === gewaehlt ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>`;
   }
 
   _tab_krankmeldungen() {
@@ -5019,9 +5072,9 @@ class PebsKKLeistungenKarte extends HTMLElement {
     const opt = (wert, text, an) => `<option value="${esc(wert)}" ${an ? "selected" : ""}>${esc(text)}</option>`;
     const nG = zaehl((c) => c.grund); const nK = zaehl((c) => c.kanal); const nJ = zaehl((c) => String(c.datum || "").slice(0, 4));
     const filter = `<div class="filter">
-      <select data-filter="_kfilter.richtung">${opt("", "alle Richtungen", !f.richtung)}${Object.entries(w.richtungen || {}).map(([k, v]) => opt(k, v, f.richtung === k)).join("")}</select>
-      <select data-filter="_kfilter.grund">${opt("", "alle Gründe", !f.grund)}${Object.keys(nG).sort((a, b) => nG[b] - nG[a]).map((k) => opt(k, `${w.gruende?.[k] || k} (${nG[k]})`, f.grund === k)).join("")}</select>
-      <select data-filter="_kfilter.kanal">${opt("", "alle Wege", !f.kanal)}${Object.keys(nK).map((k) => opt(k, `${w.kanaele?.[k] || k} (${nK[k]})`, f.kanal === k)).join("")}</select>
+      <select data-pebs-az data-filter="_kfilter.richtung">${opt("", "alle Richtungen", !f.richtung)}${Object.entries(w.richtungen || {}).map(([k, v]) => opt(k, v, f.richtung === k)).join("")}</select>
+      <select data-pebs-az data-filter="_kfilter.grund">${opt("", "alle Gründe", !f.grund)}${Object.keys(nG).sort((a, b) => nG[b] - nG[a]).map((k) => opt(k, `${w.gruende?.[k] || k} (${nG[k]})`, f.grund === k)).join("")}</select>
+      <select data-pebs-az data-filter="_kfilter.kanal">${opt("", "alle Wege", !f.kanal)}${Object.keys(nK).map((k) => opt(k, `${w.kanaele?.[k] || k} (${nK[k]})`, f.kanal === k)).join("")}</select>
       <select data-filter="_kfilter.jahr">${opt("", "alle Jahre", !f.jahr)}${Object.keys(nJ).sort().reverse().map((k) => opt(k, `${k} (${nJ[k]})`, f.jahr === k)).join("")}</select>
       <input type="search" data-filter="_kfilter.text" data-fokus="ktext" placeholder="Betreff, Text …" value="${esc(f.text)}"><span class="anzahl">${liste.length} Einträge</span></div>`;
     const zeilen = liste.slice(0, this._offen.has("komm-alle") ? 2000 : 80).map((c) => {
@@ -5040,9 +5093,9 @@ class PebsKKLeistungenKarte extends HTMLElement {
       <details class="neu"><summary>Eintrag hinzufügen (z. B. Telefonat)</summary>
         <form data-form="kommunikation" class="formular">
           <label>Datum<input type="date" name="datum" value="${heuteIso()}" required></label>
-          <label>Richtung<select name="richtung">${Object.entries(w.richtungen || {}).map(([k, v]) => `<option value="${esc(k)}" ${k === "ausgang" ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
-          <label>Weg<select name="kanal">${Object.entries(w.kanaele || {}).map(([k, v]) => `<option value="${esc(k)}" ${k === "telefon" ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
-          <label>Grund<select name="grund"><option value="">aus dem Betreff erkennen</option>${Object.entries(w.gruende || {}).map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join("")}</select></label>
+          <label>Richtung<select data-pebs-az name="richtung">${Object.entries(w.richtungen || {}).map(([k, v]) => `<option value="${esc(k)}" ${k === "ausgang" ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
+          <label>Weg<select data-pebs-az name="kanal">${Object.entries(w.kanaele || {}).map(([k, v]) => `<option value="${esc(k)}" ${k === "telefon" ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
+          <label>Grund<select data-pebs-az name="grund"><option value="">aus dem Betreff erkennen</option>${Object.entries(w.gruende || {}).map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join("")}</select></label>
           ${this._personAuswahl("person", this._person !== "alle" ? this._person : "", "alle/keine")}
           <label class="breit-feld">Betreff<input name="betreff" placeholder="z. B. Rückfrage zum Hilfsmittelantrag"></label>
           <label class="breit-feld">Notiz<textarea name="notiz" rows="2" placeholder="Ergebnis, Ansprechpartner, Vorgangsnummer …"></textarea></label>
@@ -5084,7 +5137,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
           ${this._eintragWg(`dok:${x.key}`, `Dokument: ${x.titel}`, ".dok", true)}
           ${this._verbundHtml(`dok:${x.key}`, String(x.key || "").startsWith("paperless:") ? [x.key] : [])}
           <div class="dok-aktionen">${oeffnen}
-            <span class="dok-person"><select data-dokperson="${esc(x.key)}"><option value="">Person: automatisch</option>${this._aktivePersonen.map((p) => `<option value="${esc(p.key)}" ${x.manuell_zugeordnet && x.person === p.key ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select><button class="link" data-aktion="dok-person" data-dok="${esc(x.key)}">zuordnen</button>${!x.manuell_zugeordnet && x.person ? ` <span class="klein">erkannt: ${esc(this._personName(x.person))}</span>` : ""}</span>
+            <span class="dok-person"><select data-pebs-az data-dokperson="${esc(x.key)}"><option value="">Person: automatisch</option>${this._aktivePersonen.map((p) => `<option value="${esc(p.key)}" ${x.manuell_zugeordnet && x.person === p.key ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select><button class="link" data-aktion="dok-person" data-dok="${esc(x.key)}">zuordnen</button>${!x.manuell_zugeordnet && x.person ? ` <span class="klein">erkannt: ${esc(this._personName(x.person))}</span>` : ""}</span>
             ${x.quelle === "datei" && e.paperless ? `<button class="link" data-aktion="an-paperless" data-dok="${esc(x.key)}"><ha-icon icon="mdi:send-outline"></ha-icon> an Paperless</button>` : ""}
             <button class="link" data-aktion="dok-aus" data-dok="${esc(x.key)}" data-wert="${x.ausgeblendet ? "0" : "1"}"><ha-icon icon="${x.ausgeblendet ? "mdi:eye-outline" : "mdi:eye-off-outline"}"></ha-icon> ${x.ausgeblendet ? "einblenden" : "nicht auswerten"}</button></div>
         </div></div>`;
@@ -5123,9 +5176,9 @@ class PebsKKLeistungenKarte extends HTMLElement {
         <ha-icon class="pfeil" icon="${this._offen.has(`p:${p.key}`) ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon></div>
       ${this._offen.has(`p:${p.key}`) ? `<div class="detail"><form data-form="person" data-id="${esc(p.key)}" class="formular">
         <label>Name<input name="name" value="${esc(p.name)}"></label>
-        <label>Person in Home Assistant<select name="person_entity">${haOpt(p.person_entity || "")}</select>${!p.person_entity && p.person_entity_vorschlag ? `<small>Vorschlag: ${esc((d.ha_personen || []).find((h) => h.id === p.person_entity_vorschlag)?.name || p.person_entity_vorschlag)}</small>` : ""}</label>
+        <label>Person in Home Assistant<select data-pebs-az name="person_entity">${haOpt(p.person_entity || "")}</select>${!p.person_entity && p.person_entity_vorschlag ? `<small>Vorschlag: ${esc((d.ha_personen || []).find((h) => h.id === p.person_entity_vorschlag)?.name || p.person_entity_vorschlag)}</small>` : ""}</label>
         <label>Farbe<input type="color" name="farbe" value="${esc(p.farbe || this._personFarbe(p.key))}"></label>
-        <label>Zusammenführen in<select name="zusammenfuehren_in"><option value="">– nicht zusammenführen –</option>${aktiv.filter((x) => x.key !== p.key).map((x) => `<option value="${esc(x.key)}">${esc(x.name)}</option>`).join("")}</select><small>z. B. wenn dieselbe Person doppelt erkannt wurde</small></label>
+        <label>Zusammenführen in<select data-pebs-az name="zusammenfuehren_in"><option value="">– nicht zusammenführen –</option>${aktiv.filter((x) => x.key !== p.key).map((x) => `<option value="${esc(x.key)}">${esc(x.name)}</option>`).join("")}</select><small>z. B. wenn dieselbe Person doppelt erkannt wurde</small></label>
         <label class="breit-feld">Notiz<input name="notiz" value="${esc(p.notiz || "")}"></label>
         <div class="knoepfe"><button class="knopf" type="submit">Speichern</button>${p.manuell ? `<button class="knopf flach" type="button" data-aktion="person-loeschen" data-id="${esc(p.key)}">Person löschen</button>` : ""}</div>
       </form></div>` : ""}</div>`;
@@ -5135,7 +5188,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
       <details class="neu" ${aktiv.length ? "" : "open"}><summary>Person anlegen</summary>
         <form data-form="person" class="formular">
           <label>Name<input name="name" required placeholder="Vorname Nachname"></label>
-          <label>Person in Home Assistant<select name="person_entity">${haOpt("")}</select></label>
+          <label>Person in Home Assistant<select data-pebs-az name="person_entity">${haOpt("")}</select></label>
           <label>Farbe<input type="color" name="farbe" value="${this._farben[aktiv.length % 8]}"></label>
           <div class="knoepfe"><button class="knopf" type="submit">Anlegen</button></div>
           <small>Für Personen, deren Leistungsauskunft (noch) fehlt – z. B. um Krankmeldungen einzutragen.</small>
