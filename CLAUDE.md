@@ -15,6 +15,7 @@
 
 - Jede neue oder geänderte Funktion auch in den zugeklappten Erklärungen der Karte beschreiben – „Wichtig zu wissen“ (`_hilfeAllgemein`, nach den Personen) und „So funktioniert's“ des betroffenen Reiters (`_hilfeTab`, Schlüssel = Reiter) –, damit man sie später nachlesen kann. Beim Drucken sind sie ausgeblendet.
 - Auf jeder beteiligten Seite: Nutzt eine Funktion eine andere peBs-Integration (z. B. Hochladen über den peBs Assistenten), auch dort in deren Karte erklären.
+- Seit 1.20.0 stehen alle Erklärungen nur noch hinter dem Fragezeichen über der Karte (siehe „Fragezeichen und Zahnrad“) – nicht wieder in den Reiter bauen.
 - Baustein `_hilfe(key, titel, punkte, nachsatz)`: `<details class="pebs-hilfe" data-hilfe="…">`, leere Punkte fallen weg; Aufgeklapptes bleibt beim Neuzeichnen offen (`_hilfeOffen`). Eingebaut am 7.12.2026 (1.1.0).
 
 ## Datenschutz (Gesundheitsdaten!)
@@ -391,3 +392,25 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
 - Neue Auswahllisten mit Namen (Personen, Kategorien, Konten, Gruppen …) immer mit `data-pebs-az` anlegen. Vorbild für
   Sortieren schon beim Erzeugen: peBs Geräteverwaltung (`az`, `azPaare`). Erklärt zugeklappt in der Hilfe der Karte
   („Auswahllisten von A bis Z“).
+
+## Fragezeichen und Zahnrad (ab 1.20.0, gemeinsamer Baustein `PebsLeiste`)
+
+- Regel des Nutzers für alle peBs-Karten (30.12.2026, Muster: peBs FRITZ!Box-Infos 1.14.0): Erklärungen stehen nur hinter
+  einem Fragezeichen, Einstellungen nur hinter einem Zahnrad – beide rechts außen in einer schmalen Zeile über der Karte.
+  Der Bereich geht direkt darunter auf: Erklärungen grün umrandet, Einstellungen blau (`#1976d2`), Kopf- und Fußzeile in
+  der Rahmenfarbe, beide schließen auf ganzer Breite; Abschnitte als Balken („Zum Reiter …“ – nur der offene –, „Allgemein“).
+- Bausteine `PebsKlappen` und `PebsLeiste` (Blöcke „Auf- und Zuklappen“ und „Fragezeichen und Zahnrad (gleich in allen
+  peBs-Karten)“, unverändert aus peBs Familienaufgaben 1.25.0, Stand wie peBs-ha-youtube 1.26.5: hinterlegte Zeilen,
+  Version in der Kopfzeile über `pebsVersion`) stehen nach „Auswahllisten von A bis Z“. `PebsKlappen.anbinden(shadowRoot)`
+  im Konstruktor; keine eigene `summary::after`-Gestaltung, kein eigener Pfeil in `_hilfe`.
+- In dieser Karte: `_render()` ruft nach `PebsFeld.einsetzen` (das den Knoten `#pl` mit entfernt – der Baustein setzt ihn
+  wieder an den Anfang) `_plZeichnen()`: `hilfe` = [„Zum Reiter „…““, `_hilfeTab(tab)`], [„Allgemein“,
+  `_hilfeAllgemein()`], `neu` = `_render`. `_hilfeTab` hängt beim Reiter Zuzahlungen `_zzErklaert()` und beim Reiter
+  Dokumente `_woherHtml()` („Woher bekomme ich die Leistungsauskunft?“) an – beide standen früher im Reiter.
+- Eigene Einstellungen hat die Karte nicht (Quellen und Recherche stehen in den Optionen der Integration): kein `einst`.
+  `pebsEinstellungenPlatz()` = `PebsLeiste.platz(this)` – das Zahnrad erscheint nur, wenn „peBs Menü-Zahlen“ Schalter für
+  die Karte hat. Beim Drucken ist `#pl` ausgeblendet.
+- Mit behoben in 1.20.0: `.zahl` (Zahl an Überschriften, seit 1.14.0) galt auch für `td.zahl`/`th.zahl` – Zahlenspalten
+  aller Tabellen waren blau hinterlegt. Jetzt `span.zahl`. Für neue Klassen auf solche Überschneidungen achten.
+- Geprüft am 31.12.2026 im Test-Browser (echtes Chrome, erfundene Beispieldaten aus den Tests): Reiterwechsel, Auf- und
+  Zuklappen übersteht das Neuzeichnen, Schließen; im echten Home Assistant vom Nutzer noch nicht angesehen.
