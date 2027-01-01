@@ -18,6 +18,7 @@ from typing import Any
 from . import hinweise as hinw
 
 GRUPPE_HINWEISE = "hinweise"
+GRUPPE_PERSON = "person"  # ab 1.22.0: Dokumente, bei denen keine Person erkannt wurde
 
 ART_NAME = {"info": "Info", "pruefen": "Prüfen", "warnung": "Wichtig"}
 SCHWERE_NAME = {"hoch": "Wichtig", "mittel": "Prüfen", "niedrig": "Tipp", "info": "Info"}
@@ -132,3 +133,55 @@ def gruppen(alle_hinweise: list[dict[str, Any]], heute: str, mit_verworfen: bool
                  "Dokumente einer Person zuordnen und Zuzahlungsbelege eintragen geht weiter in der Karte.",
          "leer": "Keine offenen Hinweise.", "eintraege": offen_h, "verworfen": zu_h if mit_verworfen else []},
     ]
+
+
+# ---------------------------------------------------------------- „Für wen ist das Dokument?“ (ab 1.22.0)
+
+def kennung(schluessel: Any) -> str:
+    """Kurze Kennung eines Dokuments (FNV-1a über UTF-8, wie ``_dokKennung`` in der Karte) – die Schlüssel
+    („datei:langer Name …“) sind für den Sprung zu lang."""
+    h = 0x811C9DC5
+    for b in str(schluessel or "").encode("utf-8"):
+        h = ((h ^ b) * 0x01000193) & 0xFFFFFFFF
+    return f"d{h:08x}"
+
+
+def ohne_person(dokumente: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """Dokumente, die ausgewertet werden, bei denen aber niemand erkannt wurde (auch nicht aus Titel oder Betreff)."""
+    return [x for x in dokumente or [] if not x.get("person") and not x.get("ausgeblendet")]
+
+
+def person_gruppe(dokumente: list[dict[str, Any]] | None, personen: list[dict[str, Any]] | None,
+                  heute: str) -> dict[str, Any]:
+    """Gruppe „Für wen ist das Dokument?“ (vom Nutzer am 1.1.2027 bestätigt; Vorbild: peBs Laborwerte). „Dokument
+    zuordnen“ im Reiter „Dokumente“ bleibt für nachträgliche Änderungen."""
+    wahl = [{"wert": str(p["key"]), "name": str(p.get("name") or p["key"])} for p in personen or []
+            if p.get("key") and not p.get("ziel")]
+    eintraege = []
+    for x in ohne_person(dokumente):
+        inhalt = [f"{x['zeilen']} Leistungen" if x.get("zeilen") else "",
+                  f"{x['krankmeldungen']} Krankmeldungen" if x.get("krankmeldungen") else ""]
+        e: dict[str, Any] = {
+            "id": kennung(x.get("key")), "datum": str(x.get("datenstand") or x.get("datum") or heute)[:10],
+            "titel": f"Für wen ist das Dokument „{x.get('titel') or x.get('key')}“?",
+            "unter": " · ".join(t for t in (str(x.get("art_name") or ""), *inhalt) if t),
+            "hinweis": "Auf dem Dokument wurde keine Person erkannt – es zählt bisher nur bei „Alle“.\n"
+                       "Ansehen kannst du es in der Karte im Reiter „Dokumente“.",
+            "aktionen": [{"key": "nicht_auswerten", "name": "Nicht auswerten", "icon": "mdi:eye-off-outline"}],
+        }
+        if wahl:
+            e["aktionen"].insert(0, {"key": "zuordnen", "name": "Person wählen …", "icon": "mdi:account-outline",
+                                     "haupt": True, "formular": True})
+            e["felder"] = [{"key": "person", "name": "Person", "typ": "auswahl", "pflicht": True, "wert": "",
+                            "optionen": wahl}]
+        eintraege.append(e)
+    return {"key": GRUPPE_PERSON, "titel": "Krankenkasse: Für wen ist das Dokument?", "icon": "mdi:account-question-outline",
+            "text": "Dokumente, auf denen keine Person erkannt wurde.\n"
+                    "„Person wählen …“ ordnet das Dokument zu – seine Leistungen und Krankmeldungen zählen dann bei "
+                    "dieser Person. „Nicht auswerten“ blendet es aus (rückgängig im Reiter „Dokumente“).",
+            "leer": "Bei allen Dokumenten ist klar, für wen sie sind.", "eintraege": eintraege, "verworfen": []}
+
+
+def dokument_zu_kennung(dokumente: list[dict[str, Any]] | None, eid: str) -> dict[str, Any] | None:
+    return next((x for x in dokumente or [] if kennung(x.get("key")) == eid), None)
+

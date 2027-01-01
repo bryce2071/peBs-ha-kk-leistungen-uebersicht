@@ -420,8 +420,11 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
 - Wunsch des Nutzers (31.12.2026/1.1.2027): Fragen und Entscheidungen stehen nur noch im Persönlichen Assistenten
   (peBs Assistent ab 1.114.0, „Zu entscheiden“). Aus dieser Integration: die Hinweise. „Dokument zuordnen“ und die
   Zuzahlungsbelege bleiben in der Karte (Korrektur bzw. Eintragen – vom Nutzer so bestätigt).
-- Noch offen (vom Nutzer bestätigt, noch nicht gebaut): Wird bei einem Dokument keine Person erkannt, soll das als
-  Frage „Für wen ist das Dokument?“ im Assistenten stehen (Vorbild: peBs Laborwerte, Gruppe `person`).
+- „Für wen ist das Dokument?“ (ab 1.22.0, vom Nutzer bestätigt): Gruppe `person` in `assistent_offen`
+  (`assistent.person_gruppe`: Dokumente ohne Person, nicht ausgeblendet; Kennung = `kennung()` FNV-1a, in der Karte
+  `_dokKennung` – beide gleich halten). Aktionen `zuordnen` (Feld `person`) → `async_dokument_person`,
+  `nicht_auswerten` → `async_dokument_aus`. Karte: Knopf „Für wen? Im Berater entscheiden“ am Dokument ohne Person;
+  die Auswahl daneben bleibt für nachträgliche Änderungen.
 - Logik: `assistent.py` (ohne Home Assistant, Test `tests/test_assistent.py`) – `gruppen()` nimmt
   `hinweise.alle_hinweise()` und zeigt jede Kennung nur einmal; `hinweis_antwort()` übersetzt die Aktion. Dienste
   `assistent_offen`/`assistent_entscheiden` (mit `_erlaubt` wie alle Dienste hier); gespeichert wird über

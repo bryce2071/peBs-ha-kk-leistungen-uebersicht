@@ -673,11 +673,25 @@ class KKLeistungen:
     def assistent_offen(self, mit_verworfen: bool = False) -> dict[str, Any]:
         """Für „Zu entscheiden“ im peBs Assistenten (ab 1.21.0): die Hinweise als Gruppe, jede Kennung einmal."""
         return {"ok": True, "name": NAME,
-                "gruppen": assi.gruppen(hinweise.alle_hinweise(self.ergebnis or {}), self.heute(), mit_verworfen)}
+                "gruppen": [*assi.gruppen(hinweise.alle_hinweise(self.ergebnis or {}), self.heute(), mit_verworfen),
+                            assi.person_gruppe((self.ergebnis or {}).get("dokumente"),
+                                               (self.ergebnis or {}).get("personen"), self.heute())]}
 
     async def async_assistent_entscheiden(self, gruppe: str, eid: str, aktion: str,
                                           werte: dict[str, Any] | None) -> dict[str, Any]:
         """Antwort aus „Zu entscheiden“ (ab 1.21.0) – derselbe Weg wie die Karte (``async_hinweis_antwort``)."""
+        if gruppe == assi.GRUPPE_PERSON:  # ab 1.22.0: „Für wen ist das Dokument?“
+            dok = assi.dokument_zu_kennung((self.ergebnis or {}).get("dokumente"), eid)
+            if dok is None:
+                return {"ok": False, "fehler": "Dieses Dokument gibt es nicht mehr."}
+            if aktion == "nicht_auswerten":
+                await self.async_dokument_aus(dok["key"], True)
+                return {"ok": True, "text": "Wird nicht ausgewertet – rückgängig im Reiter „Dokumente“."}
+            person = str((werte or {}).get("person") or "").strip()
+            if aktion != "zuordnen" or not any(p.get("key") == person for p in (self.ergebnis or {}).get("personen") or []):
+                return {"ok": False, "fehler": "Bitte eine Person wählen."}
+            await self.async_dokument_person(dok["key"], person)
+            return {"ok": True, "text": "Zugeordnet."}
         if gruppe != assi.GRUPPE_HINWEISE:
             return {"ok": False, "fehler": f"Unbekannter Bereich „{gruppe}“."}
         try:
