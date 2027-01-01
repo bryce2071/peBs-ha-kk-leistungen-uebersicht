@@ -210,7 +210,8 @@
         "erledigt": "done",
         "hat_sich_erledigt": "nothing to do",
         "abgelehnt": "no – won't do",
-        "ignoriert": "ignored"
+        "ignoriert": "ignored",
+        "falsch": "not true"
       }
     }
   },

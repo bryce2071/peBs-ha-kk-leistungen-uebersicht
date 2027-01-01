@@ -408,6 +408,7 @@ hinweis_antwort:
             - hat_sich_erledigt
             - abgelehnt
             - ignoriert
+            - falsch
     spaeter:
       selector:
         date:

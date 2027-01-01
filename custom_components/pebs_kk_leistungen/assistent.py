@@ -24,7 +24,7 @@ ART_NAME = {"info": "Info", "pruefen": "Prüfen", "warnung": "Wichtig"}
 SCHWERE_NAME = {"hoch": "Wichtig", "mittel": "Prüfen", "niedrig": "Tipp", "info": "Info"}
 
 # Zustände, die das Formular „Anders beantworten …“ anbietet (Reihenfolge wie in der Karte)
-FORM_ZUSTAND = ("zu_pruefen", "zu_klaeren", "wartet", "spaeter", "abgelehnt", "ignoriert")
+FORM_ZUSTAND = ("zu_pruefen", "zu_klaeren", "wartet", "spaeter", "falsch", "abgelehnt", "ignoriert")
 
 AKTION_ERLEDIGT = {"key": "erledigt", "name": "Erledigt", "icon": "mdi:check", "haupt": True}
 AKTION_NICHTS = {"key": "hat_sich_erledigt", "name": "Nichts zu tun", "icon": "mdi:check-circle-outline"}
@@ -64,6 +64,9 @@ def _felder(status: str, spaeter: str, notiz: str) -> list[dict[str, Any]]:
          "optionen": [{"wert": k, "name": hinw.STATUS_TEXT[k]} for k in FORM_ZUSTAND]},
         {"key": "wieder_am", "name": "Bei „später“: wieder zeigen ab", "typ": "datum", "wert": spaeter or "",
          "hinweis": "Leer lassen = in 30 Tagen."},
+        {"key": "eigene_antwort", "name": "Eigene Antwort (statt Zustand)", "typ": "text", "wert": "",
+         "hinweis": "Freier Text, z. B. „ist längst bezahlt“. Er wird gedeutet (erledigt, stimmt nicht …); "
+                    "gelingt das nicht, steht der Hinweis auf „zu klären“."},
     ]
 
 
@@ -106,6 +109,10 @@ def hinweis_antwort(aktion: str, werte: dict[str, Any] | None) -> dict[str, Any]
     if aktion != "anders":
         raise ValueError(f"Unbekannte Aktion „{aktion}“.")
     zustand = str(werte.get("zustand") or "").strip()
+    eigen = " ".join(str(werte.get("eigene_antwort") or "").split())[:60]
+    if eigen:  # eigene Antwort geht vor dem Zustand
+        return {"antwort": "eigen:" + eigen, "spaeter": str(werte.get("wieder_am") or "").strip()[:10] or None,
+                "notiz": str(werte.get("notiz") or "").strip() or None}
     if zustand not in FORM_ZUSTAND:
         raise ValueError("Bitte einen Zustand wählen.")
     spaeter = str(werte.get("wieder_am") or "").strip()[:10] or None

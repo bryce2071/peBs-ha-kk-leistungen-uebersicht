@@ -138,7 +138,7 @@ SCHEMA_ZZ_BELEG = vol.Schema({
 # ab 1.14.0: Hinweise abhaken – Zustände wie „Zu tun“ im peBs Assistenten, „spaeter“ mit Tag
 SCHEMA_HINWEIS_ANTWORT = vol.Schema({
     vol.Required("id"): vol.All(cv.string, vol.Length(min=1, max=160)),
-    vol.Required("status"): vol.In([*HINWEIS_STATUS, "spaeter", *HINWEIS_ALIAS]),
+    vol.Required("status"): vol.Any(vol.In([*HINWEIS_STATUS, "spaeter", *HINWEIS_ALIAS]), vol.Match(r"^eigen:\S.{0,79}$")),
     vol.Optional("spaeter"): vol.Any(None, "", _datum),
 })
 # Der peBs Assistent hakt einen Hinweis ab, den Claude laut Rückfrage abhaken soll (wie in peBs Kontoauszüge)

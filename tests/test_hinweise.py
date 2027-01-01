@@ -11,8 +11,8 @@ ZEIT = "2026-12-06T10:00:00+01:00"
 def test_zustaende_wie_zu_tun_im_assistenten():
     # gleiche Schlüssel und Texte wie logik.AUFGABE_STATUS / AUFGABE_STATUS in der Karte des Assistenten
     assert H.STATUS == ("offen", "zu_pruefen", "zu_klaeren", "wartet", "erledigt", "hat_sich_erledigt", "abgelehnt",
-                        "ignoriert")
-    assert H.ABSCHLUSS == ("erledigt", "hat_sich_erledigt", "abgelehnt", "ignoriert")
+                        "ignoriert", "falsch")
+    assert H.ABSCHLUSS == ("erledigt", "hat_sich_erledigt", "abgelehnt", "ignoriert", "falsch")
     assert H.STATUS_TEXT["hat_sich_erledigt"] == "nichts zu tun"
     assert H.STATUS_TEXT["abgelehnt"] == "nein – mache ich nicht"
     assert H.STATUS_TEXT["wartet"] == "wartet auf Antwort"
