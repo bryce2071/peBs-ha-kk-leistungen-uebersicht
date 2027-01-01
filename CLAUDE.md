@@ -433,3 +433,4 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
   Sprung mit `eintrag: <Kennung>`). Ohne Assistent bleibt die alte Bedienung.
 - Gesundheitsdaten: Hinaus gehen nur Titel und Text der Hinweise, wie die Karte sie zeigt.
 - In der Karte erklärt unter „Wichtig zu wissen“.
+- 1.22.1: „Für wen ist das Dokument?“ nur bei Dokumenten mit Leistungen oder Krankmeldungen – beim ersten Lauf standen 16 Dokumente im Assistenten, davon 14 Schreiben ohne Einfluss auf die Auswertung.

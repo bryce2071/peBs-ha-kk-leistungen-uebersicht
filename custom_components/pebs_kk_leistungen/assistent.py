@@ -147,8 +147,11 @@ def kennung(schluessel: Any) -> str:
 
 
 def ohne_person(dokumente: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
-    """Dokumente, die ausgewertet werden, bei denen aber niemand erkannt wurde (auch nicht aus Titel oder Betreff)."""
-    return [x for x in dokumente or [] if not x.get("person") and not x.get("ausgeblendet")]
+    """Dokumente, die ausgewertet werden, bei denen aber niemand erkannt wurde (auch nicht aus Titel oder Betreff) –
+    ab 1.22.1 nur die mit Leistungen oder Krankmeldungen: Nur dort ändert die Person etwas an der Auswertung. Ein
+    Schreiben ohne beides (PIN-Brief, Überweisung …) ist keine Frage wert; zuordnen geht weiter im Reiter „Dokumente“."""
+    return [x for x in dokumente or [] if not x.get("person") and not x.get("ausgeblendet")
+            and (x.get("zeilen") or x.get("krankmeldungen"))]
 
 
 def person_gruppe(dokumente: list[dict[str, Any]] | None, personen: list[dict[str, Any]] | None,

@@ -46,4 +46,5 @@ def test_fuer_wen_ist_das_dokument():
     assert e["felder"][0]["optionen"] == [{"wert": "p1", "name": "Erika Muster"}]
     assert assi.dokument_zu_kennung(doks, e["id"])["key"] == "datei:Muster.pdf"
     assert assi.kennung("") == "d811c9dc5" and assi.kennung("a") == "de40c292c"  # FNV-1a, wie in der Karte
-
+    # ab 1.22.1: ein Schreiben ohne Leistungen und Krankmeldungen ist keine Frage
+    assert assi.ohne_person([{"key": "x", "titel": "PIN-Brief", "person": ""}]) == []
