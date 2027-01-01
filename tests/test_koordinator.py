@@ -386,3 +386,19 @@ def test_nach_verbindungsabbruch_wird_nachgeholt(kk, monkeypatch):
     kaputt["an"], kk._abmelden = True, []
     asyncio.run(kk._zeitplan())
     assert len(geplant) == verbindung.NACHHOLEN_MAX + 1
+
+
+def test_lernt_aus_antworten_und_fragt_nach(kk):
+    """Ab 1.25.0: Antworten bleiben als Wissen gespeichert; unklare eigene Antworten fragt der peBs Assistent."""
+    hid = _hinweis(kk, "zahn:kontrolle:")["id"]
+    r = asyncio.run(kk.async_hinweis_antwort(hid, "eigen:Blaue Mappe"))
+    assert r["status"] == "zu_klaeren" and "kenne ich noch nicht" in r["text"]
+    g = kk.assistent_offen()["gruppen"][-1]
+    assert g["key"] == "antworten" and len(g["eintraege"]) == 1
+    r = asyncio.run(kk.async_assistent_entscheiden("antworten", g["eintraege"][0]["id"], "erledigt", None))
+    assert r["ok"] and kk.daten["antworten"][hid]["status"] == "erledigt"
+    assert kk.assistent_offen()["gruppen"][-1]["key"] != "antworten"
+    kk.daten["antworten"].clear()  # die Antwort ist vergessen, das Wissen bleibt
+    asyncio.run(kk._antworten_uebernehmen())
+    assert "Blaue Mappe" in _hinweis(kk, hid)["wissen"]["satz"]
+    koordinator.hinweise.GELERNT.clear()

@@ -187,8 +187,22 @@ class _Konfig:
         return pfad.startswith(self._pfad)
 
 
+class Bus:
+    """Ereignisse: merkt sich nur, was gesendet wurde."""
+
+    def __init__(self):
+        self.gesendet = []
+
+    def async_listen(self, _ereignis, _funktion):
+        return lambda: None
+
+    def async_fire(self, ereignis, daten=None):
+        self.gesendet.append((ereignis, daten))
+
+
 class FalschesHass:
     def __init__(self, pfad: str, personen: dict[str, str] | None = None) -> None:
+        self.bus = Bus()
         self.config = _Konfig(pfad)
         self.states = _Zustaende(personen or {})
         self.services = _Dienste()

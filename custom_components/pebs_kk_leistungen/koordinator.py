@@ -21,6 +21,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import assistent as assi
+from . import lernen as ln
 from . import (
     ablageorte,
     auswertung,
@@ -83,6 +84,7 @@ LEER: dict[str, Any] = {
     "ki": {},
     "zuzahlung": {"jahre": {}, "belege": {}},  # Zuzahlungsbefreiung: Eingaben je Jahr und eigene Belege
     "antworten": {},  # ab 1.14.0: Hinweis-Kennung → Antwort (Zustand wie „Zu tun“ im peBs Assistenten)
+    "lernen": {"wissen": [], "eigene": {}},  # was aus deinen Antworten gelernt wurde (lernen.py)
 }
 VERBUND_ZENTRALE = ("pebs_assistent", "verbund_status")
 VERBUND_KARTE = "custom:pebs-kk-leistungen-karte"
@@ -112,6 +114,8 @@ class KKLeistungen:
         self._holen_sperre = asyncio.Lock()  # Paperless, Synology Drive, Mails (kann dauern)
         self._ordner_sperre = asyncio.Lock()  # hochgeladene Dateien
         self._abmelden: list[Any] = []
+        self.lernen = ln.Lernen(hass, DOMAIN, NAME, lambda: self.daten, lambda hid, wert: self.async_hinweis_antwort(hid, wert),
+                                lambda: self.async_speichern(), stufen={"art": {"pruefen": "info"}})
         self._nachholen_ab: Any = None  # Abruf nach einem Verbindungsabbruch (verbindung.py)
         self._nachgeholt = 0
         self.aenderung = 0  # ab 1.14.0: zählt Antworten auf Hinweise (die Karten laden dann neu, ohne neuen Lauf)
@@ -166,6 +170,7 @@ class KKLeistungen:
             await self.async_speichern()
 
     async def async_start(self) -> None:
+        self._abmelden.append(self.lernen.start())
         await self.hass.async_add_executor_job(quellen.ordner_liste, self.ordner)
         # Erste Auswertung im Hintergrund – der Start von Home Assistant wartet nicht darauf
         self.entry.async_create_background_task(self.hass, self.async_aktualisieren("Start", holen=False),
@@ -649,6 +654,7 @@ class KKLeistungen:
         heute = self.heute()
         self.ergebnis["hinweise_offen"] = hinweise.anwenden(self.ergebnis, self.daten["antworten"], heute)
         hinweise.aufraeumen(self.daten["antworten"], heute)
+        self.lernen.anwenden(hinweise.alle_hinweise(self.ergebnis))
 
     async def _orte_holen(self) -> dict[str, str]:
         if not self._orte_zeit or time.monotonic() - self._orte_zeit >= ORTE_S:
@@ -672,14 +678,17 @@ class KKLeistungen:
 
     def assistent_offen(self, mit_verworfen: bool = False) -> dict[str, Any]:
         """Für „Zu entscheiden“ im peBs Assistenten (ab 1.21.0): die Hinweise als Gruppe, jede Kennung einmal."""
-        return {"ok": True, "name": NAME,
-                "gruppen": [*assi.gruppen(hinweise.alle_hinweise(self.ergebnis or {}), self.heute(), mit_verworfen),
-                            assi.person_gruppe((self.ergebnis or {}).get("dokumente"),
-                                               (self.ergebnis or {}).get("personen"), self.heute())]}
+        alle = hinweise.alle_hinweise(self.ergebnis or {})
+        gruppen = [*assi.gruppen(alle, self.heute(), mit_verworfen),
+                   assi.person_gruppe((self.ergebnis or {}).get("dokumente"), (self.ergebnis or {}).get("personen"),
+                                      self.heute())]
+        return {"ok": True, "name": NAME, "gruppen": self.lernen.gruppen(gruppen, alle)}
 
     async def async_assistent_entscheiden(self, gruppe: str, eid: str, aktion: str,
                                           werte: dict[str, Any] | None) -> dict[str, Any]:
         """Antwort aus „Zu entscheiden“ (ab 1.21.0) – derselbe Weg wie die Karte (``async_hinweis_antwort``)."""
+        if gruppe == ln.GRUPPE:  # „Was bedeutet deine Antwort …?“ (lernen.py)
+            return await self.lernen.entscheiden(eid, aktion)
         if gruppe == assi.GRUPPE_PERSON:  # ab 1.22.0: „Für wen ist das Dokument?“
             dok = assi.dokument_zu_kennung((self.ergebnis or {}).get("dokumente"), eid)
             if dok is None:
@@ -703,6 +712,7 @@ class KKLeistungen:
             return {"ok": False, "fehler": r.get("fehler") or "Nicht gespeichert."}
         return {"ok": True, "text": r.get("text") or "Gespeichert."}
 
+    @ln.lernend
     async def async_hinweis_antwort(self, hid: str, status: str, spaeter: str | None = None) -> dict[str, Any]:
         """Dienst ``hinweis_antwort``: Zustand eines Hinweises setzen (wie „Zu tun“ im peBs Assistenten); „offen“
         nimmt die Antwort zurück. Antwort {ok, id, status, spaeter, text, vorher} – vorher für „Rückgängig“."""
