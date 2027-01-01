@@ -20,6 +20,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from . import assistent as assi
 from . import (
     ablageorte,
     auswertung,
@@ -668,6 +669,25 @@ class KKLeistungen:
 
     def _zeit(self) -> str:
         return dt_util.now().isoformat(timespec="seconds")
+
+    def assistent_offen(self, mit_verworfen: bool = False) -> dict[str, Any]:
+        """Für „Zu entscheiden“ im peBs Assistenten (ab 1.21.0): die Hinweise als Gruppe, jede Kennung einmal."""
+        return {"ok": True, "name": NAME,
+                "gruppen": assi.gruppen(hinweise.alle_hinweise(self.ergebnis or {}), self.heute(), mit_verworfen)}
+
+    async def async_assistent_entscheiden(self, gruppe: str, eid: str, aktion: str,
+                                          werte: dict[str, Any] | None) -> dict[str, Any]:
+        """Antwort aus „Zu entscheiden“ (ab 1.21.0) – derselbe Weg wie die Karte (``async_hinweis_antwort``)."""
+        if gruppe != assi.GRUPPE_HINWEISE:
+            return {"ok": False, "fehler": f"Unbekannter Bereich „{gruppe}“."}
+        try:
+            a = assi.hinweis_antwort(aktion, werte)
+        except ValueError as err:
+            return {"ok": False, "fehler": str(err)}
+        r = await self.async_hinweis_antwort(eid, a["antwort"], a["spaeter"])
+        if not r.get("ok", True):
+            return {"ok": False, "fehler": r.get("fehler") or "Nicht gespeichert."}
+        return {"ok": True, "text": r.get("text") or "Gespeichert."}
 
     async def async_hinweis_antwort(self, hid: str, status: str, spaeter: str | None = None) -> dict[str, Any]:
         """Dienst ``hinweis_antwort``: Zustand eines Hinweises setzen (wie „Zu tun“ im peBs Assistenten); „offen“

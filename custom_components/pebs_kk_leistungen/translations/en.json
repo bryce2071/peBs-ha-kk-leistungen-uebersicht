@@ -688,6 +688,42 @@
           "description": "Document details."
         }
       }
+    },
+    "assistent_offen": {
+      "name": "Open decisions (for peBs Assistent)",
+      "description": "Returns the open notices for the decisions list in peBs Assistent.",
+      "fields": {
+        "mit_verworfen": {
+          "name": "Include closed",
+          "description": "Also return notices that were already answered."
+        }
+      }
+    },
+    "assistent_entscheiden": {
+      "name": "Save decision (for peBs Assistent)",
+      "description": "Called by peBs Assistent when you answer a notice there.",
+      "fields": {
+        "gruppe": {
+          "name": "Group",
+          "description": "hinweise."
+        },
+        "id": {
+          "name": "ID",
+          "description": "ID of the notice."
+        },
+        "aktion": {
+          "name": "Action",
+          "description": "The chosen action."
+        },
+        "werte": {
+          "name": "Values",
+          "description": "Values from the form."
+        },
+        "trotzdem": {
+          "name": "Anyway",
+          "description": "No effect."
+        }
+      }
     }
   }
 }

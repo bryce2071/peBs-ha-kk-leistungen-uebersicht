@@ -414,3 +414,19 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
   aller Tabellen waren blau hinterlegt. Jetzt `span.zahl`. Für neue Klassen auf solche Überschneidungen achten.
 - Geprüft am 31.12.2026 im Test-Browser (echtes Chrome, erfundene Beispieldaten aus den Tests): Reiterwechsel, Auf- und
   Zuklappen übersteht das Neuzeichnen, Schließen; im echten Home Assistant vom Nutzer noch nicht angesehen.
+
+## Entscheiden im peBs Assistenten (ab 1.21.0)
+
+- Wunsch des Nutzers (31.12.2026/1.1.2027): Fragen und Entscheidungen stehen nur noch im Persönlichen Assistenten
+  (peBs Assistent ab 1.114.0, „Zu entscheiden“). Aus dieser Integration: die Hinweise. „Dokument zuordnen“ und die
+  Zuzahlungsbelege bleiben in der Karte (Korrektur bzw. Eintragen – vom Nutzer so bestätigt).
+- Noch offen (vom Nutzer bestätigt, noch nicht gebaut): Wird bei einem Dokument keine Person erkannt, soll das als
+  Frage „Für wen ist das Dokument?“ im Assistenten stehen (Vorbild: peBs Laborwerte, Gruppe `person`).
+- Logik: `assistent.py` (ohne Home Assistant, Test `tests/test_assistent.py`) – `gruppen()` nimmt
+  `hinweise.alle_hinweise()` und zeigt jede Kennung nur einmal; `hinweis_antwort()` übersetzt die Aktion. Dienste
+  `assistent_offen`/`assistent_entscheiden` (mit `_erlaubt` wie alle Dienste hier); gespeichert wird über
+  `async_hinweis_antwort` wie aus der Karte.
+- Karte: `_imBerater()` → `_hinweis` zeichnet nur noch Titel, Stand und „Im Berater entscheiden“ (`_zumBerater`,
+  Sprung mit `eintrag: <Kennung>`). Ohne Assistent bleibt die alte Bedienung.
+- Gesundheitsdaten: Hinaus gehen nur Titel und Text der Hinweise, wie die Karte sie zeigt.
+- In der Karte erklärt unter „Wichtig zu wissen“.

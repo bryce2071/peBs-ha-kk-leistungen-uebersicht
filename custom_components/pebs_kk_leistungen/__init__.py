@@ -35,6 +35,8 @@ from .const import (
     DIENST_DIAGNOSE,
     DIENST_DOKUMENT_ENTFERNEN,
     DIENST_DOKUMENT_PERSON,
+    DIENST_ASSISTENT_ENTSCHEIDEN,
+    DIENST_ASSISTENT_OFFEN,
     DIENST_EINTRAG_ERLEDIGT,
     DIENST_VERBUND_DOKUMENTE,
     DIENST_VERBUND_KORREKTUR,
@@ -245,6 +247,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async def _zz_beleg_loeschen(call: ServiceCall) -> ServiceResponse:
         return await (await _erlaubt(hass, call)).async_zuzahlung_beleg({}, loeschen=call.data["id"])
 
+    async def _assistent_offen(call: ServiceCall) -> ServiceResponse:
+        return (await _erlaubt(hass, call)).assistent_offen(bool(call.data.get("mit_verworfen")))
+
+    async def _assistent_entscheiden(call: ServiceCall) -> ServiceResponse:
+        d = call.data
+        return await (await _erlaubt(hass, call)).async_assistent_entscheiden(d["gruppe"], d["id"], d["aktion"],
+                                                                              d.get("werte"))
+
     async def _hinweis_antwort(call: ServiceCall) -> ServiceResponse:
         d = call.data
         return await (await _erlaubt(hass, call)).async_hinweis_antwort(d["id"], d["status"], d.get("spaeter") or None)
@@ -284,6 +294,17 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     anmelden(DIENST_ZZ_BELEG, _zz_beleg, SCHEMA_ZZ_BELEG, optional)
     anmelden(DIENST_ZZ_BELEG_LOESCHEN, _zz_beleg_loeschen, SCHEMA_ID, optional)
     anmelden(DIENST_HINWEIS_ANTWORT, _hinweis_antwort, SCHEMA_HINWEIS_ANTWORT, optional)
+    # ab 1.21.0: Hinweise stehen im peBs Assistenten unter „Zu entscheiden“
+    anmelden(DIENST_ASSISTENT_OFFEN, _assistent_offen,
+             vol.Schema({vol.Optional("mit_verworfen", default=False): cv.boolean}, extra=vol.REMOVE_EXTRA),
+             SupportsResponse.ONLY)
+    anmelden(DIENST_ASSISTENT_ENTSCHEIDEN, _assistent_entscheiden, vol.Schema({
+        vol.Required("gruppe"): vol.All(cv.string, vol.Length(max=40)),
+        vol.Required("id"): vol.All(cv.string, vol.Length(max=200)),
+        vol.Required("aktion"): vol.All(cv.string, vol.Length(max=40)),
+        vol.Optional("werte"): vol.Any(None, dict),
+        vol.Optional("trotzdem", default=False): cv.boolean,
+    }, extra=vol.REMOVE_EXTRA), optional)
     anmelden(DIENST_EINTRAG_ERLEDIGT, _eintrag_erledigt, SCHEMA_EINTRAG_ERLEDIGT, optional)
     anmelden(DIENST_VERBUND_DOKUMENTE, _verbund_dokumente,
              vol.Schema({vol.Required("bezuege"): vol.All(cv.ensure_list, [cv.string])}), nur)

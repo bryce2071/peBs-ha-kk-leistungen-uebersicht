@@ -5,7 +5,7 @@
  * Tooltip und Tabellenansicht zu jedem Diagramm.
  * Optionen: tab (Start-Reiter), person (Schlüssel oder person.xyz), titel.
  */
-const VERSION = "1.20.0";
+const VERSION = "1.21.0";
 const DOMAIN = "pebs_kk_leistungen";
 const HERKUNFT = "peBs Krankenkassenleistungen";
 const STATUS_SENSOR = "sensor.pebs_kk_status";
@@ -3369,6 +3369,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
 
   _hilfeAllgemein() {
     return this._hilfe("allgemein", "Wichtig zu wissen", [
+"<b>Entscheiden im Persönlichen Assistenten (neu in 1.21):</b> Hinweise beantwortest du nicht mehr hier, sondern im peBs Assistenten unter „Zu tun“ › „Zu entscheiden“ („Krankenkasse: Hinweise“). Hier steht je Hinweis nur noch eine Zeile mit <b>Im Berater entscheiden</b> – der Tipp springt direkt zu genau diesem Eintrag, dort stehen der ganze Text und die Antworten (Erledigt, Nichts zu tun, Anders beantworten … mit zu prüfen, zu klären, wartet auf Antwort, später, nein – mache ich nicht, ignoriert). Jeder Hinweis steht dort nur einmal, auch wenn er hier bei „Alle“ und bei einer Person erscheint. Was du dort abhakst, verschwindet auch hier; „Zurück zu den Krankenkassenleistungen“ führt wieder hierher. <b>Hier bleiben:</b> Dokumente einer Person zuordnen (Reiter „Dokumente“) und eigene Zuzahlungsbelege eintragen – das sind Korrekturen bzw. Eintragen, keine Fragen. Ohne den Assistenten (oder mit einer Fassung vor 1.114) bleibt alles wie bisher in dieser Karte.",
       "<b>Fragezeichen und Zahnrad (neu in 1.20):</b> Alle Erklärungen stehen jetzt hinter dem <b>Fragezeichen</b> rechts über der Karte – zuerst die zum gerade offenen Reiter, darunter die allgemeinen. In den Reitern selbst stehen keine Erklärungen mehr; auch „Zuzahlungsbefreiung – kurz erklärt“ (Reiter Zuzahlungen) und „Woher bekomme ich die Leistungsauskunft?“ (Reiter Dokumente) findest du dort. Das <b>Zahnrad</b> daneben öffnet die Schalter „Im Menü mitzählen“; eigene Einstellungen hat diese Karte nicht – Quellen und Suchbegriffe stehen weiter unter Einstellungen → Geräte & Dienste. Beide Bereiche schließt du oben oder unten an der farbigen Zeile.",
       "<b>Auf- und Zuklappen (neu in 1.20):</b> Jede aufklappbare Zeile zeigt rechts einen Doppelpfeil und reagiert auf ganzer Breite. Ist sie offen, steht an ihrem Ende die Zeile „Zuklappen“.",
       "<b>Im peBs Assistenten korrigieren</b> (neu in 1.16): Dort steht unter jedem Dokument „Verarbeitet und weitergeleitet an“. „Gehört nicht zur Krankenkasse“ blendet ein Dokument hier aus. Rückgängig geht an derselben Stelle.",
@@ -3634,6 +3635,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
   async _aktion(el) {
     const a = el.dataset.aktion;
     const id = el.dataset.id;
+    if (a === "berater") { await this._zumBerater(el.dataset.id); return; } // ab 1.21.0
     if (a && a.startsWith("h-")) { await this._hAktion(a, el); return; } // ab 1.14.0: Hinweise abhaken
     if (a === "aktualisieren") {
       // Animierter Knopf: ⟳ dreht sich, bis Ordner, Paperless, Drive und Mails durchsucht sind, danach ✓ bzw. Grund
@@ -4136,12 +4138,34 @@ class PebsKKLeistungenKarte extends HTMLElement {
     return `${oben}${liste.map((h) => this._hinweis(h)).join("")}<button class="aufklapp fuss-knopf grau" data-aktion="h-bereich" data-wert="${key}"><span>„${titel}“ zuklappen</span><ha-icon icon="mdi:chevron-up"></ha-icon></button>`;
   }
 
+  // ab 1.21.0: Hinweise werden im peBs Assistenten („Persönlicher Assistent“) unter „Zu entscheiden“ beantwortet –
+  // hier bleibt je Hinweis eine Zeile mit Sprung direkt zum Eintrag. Ohne Assistent (nicht eingerichtet oder älter
+  // als 1.114) bleibt die bisherige Bedienung mit Kreis und Auswahl.
+  _imBerater() {
+    const pa = window.pebsAssistent;
+    return !!(pa?.oeffnen && pa.da?.(this._hass) && this._hass?.services?.[DOMAIN]?.assistent_entscheiden);
+  }
+
+  async _zumBerater(id) {
+    const ok = await window.pebsAssistent?.oeffnen?.(this._hass, { ansicht: "entscheiden", ziel: DOMAIN, gruppe: "hinweise", eintrag: id,
+      zurueck: location.pathname + location.search, zurueckText: "Zurück zu den Krankenkassenleistungen", herkunft: HERKUNFT });
+    if (!ok) this._meldung("Der peBs Assistent ist gerade nicht erreichbar.");
+  }
+
   _hinweis(h) {
     const art = { info: "info", pruefen: "pruefen", warnung: "warnung" }[h.art] || "info";
     const hid = h.id || h.titel;
     const s = this._hStand(h);
     const st = s.status || "offen";
     const zu = !!s.zu;
+    if (this._imBerater() && h.id) { // ab 1.21.0: nur noch die Zeile – entschieden wird im Berater
+      const stand = st === "spaeter" ? `kommt ${tagText(s.spaeter)} wieder` : st !== "offen" ? STATUS_NAME[st] || st : "";
+      const offenB = !zu && st !== "spaeter";
+      return `<div class="hinweis-box im-berater ${art}${zu ? " zu" : ""}${st === "spaeter" ? " zurueck" : ""}" data-anker="hinweis:${esc(hid)}">
+      <div class="h-inhalt"><div class="h-titel"><ha-icon icon="${esc(h.icon || "mdi:information-outline")}"></ha-icon><b>${esc(h.titel)}</b>${this._cz(`hinweis:${hid}`)}</div>
+        ${stand ? `<div class="chips h-chips"><span class="chip ${st === "erledigt" ? "gut" : ""}">${esc(stand)}</span></div>` : ""}
+        <div class="knoepfe"><button class="knopf ${offenB ? "" : "flach"}" data-aktion="berater" data-id="${esc(hid)}"><ha-icon icon="mdi:account-tie-voice-outline"></ha-icon>${offenB ? "Im Berater entscheiden" : "Im Berater ansehen"}</button></div></div></div>`;
+    }
     const ohneTun = zu ? STATUS_OHNE_TUN[st] || "" : "";
     const q = h.quelle ? this._q(h.quelle) : null;
     const zustand = st !== "offen" ? `Stand: ${STATUS_NAME[st] || st}${s.spaeter ? ` – kommt am ${datum(s.spaeter)} wieder` : ""}` : "";

@@ -688,6 +688,42 @@
           "description": "Angaben aus dem Dokument."
         }
       }
+    },
+    "assistent_offen": {
+      "name": "Offene Entscheidungen (für den peBs Assistenten)",
+      "description": "Liefert die offenen Hinweise für „Zu entscheiden“ im peBs Assistenten.",
+      "fields": {
+        "mit_verworfen": {
+          "name": "Mit abgeschlossenen",
+          "description": "Auch schon beantwortete Hinweise mitliefern (zum Wieder-Öffnen)."
+        }
+      }
+    },
+    "assistent_entscheiden": {
+      "name": "Entscheidung speichern (für den peBs Assistenten)",
+      "description": "Ruft der peBs Assistent auf, wenn du dort einen Hinweis beantwortest.",
+      "fields": {
+        "gruppe": {
+          "name": "Bereich",
+          "description": "hinweise."
+        },
+        "id": {
+          "name": "Kennung",
+          "description": "Kennung des Hinweises."
+        },
+        "aktion": {
+          "name": "Aktion",
+          "description": "erledigt, hat_sich_erledigt, anders oder offen."
+        },
+        "werte": {
+          "name": "Werte",
+          "description": "Angaben aus dem Formular (zustand, wieder_am)."
+        },
+        "trotzdem": {
+          "name": "Trotzdem",
+          "description": "Ohne Wirkung, vom Assistenten mitgeschickt."
+        }
+      }
     }
   }
 }
