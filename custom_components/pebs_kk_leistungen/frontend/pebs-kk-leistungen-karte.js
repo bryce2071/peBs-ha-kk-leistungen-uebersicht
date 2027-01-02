@@ -5,7 +5,7 @@
  * Tooltip und Tabellenansicht zu jedem Diagramm.
  * Optionen: tab (Start-Reiter), person (Schlüssel oder person.xyz), titel.
  */
-const VERSION = "1.29.0";
+const VERSION = "1.30.0";
 const DOMAIN = "pebs_kk_leistungen";
 const HERKUNFT = "peBs Krankenkassenleistungen";
 const STATUS_SENSOR = "sensor.pebs_kk_status";
@@ -59,6 +59,14 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
    gewöhnlicher Link; Knöpfe nur zeigen, wenn pebsAnsehenDa(). pebsPaperless: Merkmal für einen Link nach Paperless. */
 const pebsAnsehen = (o) => ` data-pebs-ansehen="${esc(JSON.stringify(o))}"`;
 const pebsAnsehenDa = () => typeof window.pebsAssistent?.ansehen === "function";
+/* Liste drucken (ab peBs Assistent 1.124.0, gleich in allen peBs-Karten mit einer Druck-Liste): Seiten in der gemeinsamen
+   Ansicht, gleich mit den Druckangaben – geht auch in der App. Ohne den Assistenten false: dann das Browserfenster. */
+const pebsListe = (hass, o) => {
+  const pa = window.pebsAssistent;
+  if (typeof pa?.liste !== "function" || !pa.da(hass)) return false;
+  pa.liste(hass, o);
+  return true;
+};
 const pebsPaperless = (link, titel) => {
   const m = /\/documents\/(\d+)\/(?:details|preview)/.exec(link || "");
   return m ? pebsAnsehen({ paperless_id: Number(m[1]), titel: titel || `Paperless #${m[1]}`, link }) : "";
@@ -4032,7 +4040,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
       ],
       leistungen: [
         "Alle Zeilen der Auskünfte mit Datum, Bereich, Praxis und Fachrichtung, Diagnosen, Leistungen, Arzneimitteln und Kosten.",
-        "Filter nach Bereich, Jahr und Quelle, dazu ein Textfilter. „CSV“ lädt die gefilterte Liste herunter, das Drucker-Symbol druckt sie.",
+        "Filter nach Bereich, Jahr und Quelle, dazu ein Textfilter. „CSV“ lädt die gefilterte Liste herunter, das Drucker-Symbol zeigt sie als Seiten und druckt sie direkt auf deinem Drucker (neu in 1.30, auch aus der App am Handy; braucht den peBs Assistenten ab 1.124). Gedruckt wird genau die Auswahl, die du gefiltert hast.",
         "„unsicher“ heißt: Die Zeile wurde über den Text statt über die Spalten gelesen – bei Bedarf in der PDF prüfen.",
       ],
       diagramme: [
@@ -5315,10 +5323,13 @@ class PebsKKLeistungenKarte extends HTMLElement {
 
   _drucken() {
     const zeilen = this._gefilterteZeilen();
+    const reihen = zeilen.map((z) => `<tr><td>${esc(z.b === "arznei" ? datum(z.vo || z.d) : zeitraum(z.von || z.d, z.bis))}</td><td>${esc(this._bName(z.b, true))}</td><td>${esc(z.b === "arznei" ? (z.am || []).map((m) => m.n).join(", ") : this._erbName(z.e, true))}</td><td>${esc([...(z.dg || []).map((d) => `${d[0]} ${d[3] || ""}`), ...(z.l || []).map((l) => l.t || l.gruppe_name || "")].join("; "))}</td></tr>`).join("");
+    const titel = `Leistungen${this._person !== "alle" ? ` – ${this._personName(this._person)}` : ""} (Stand ${datum(this._kpi.datenstand)})`;
+    const html = `<h1>${esc(titel)}</h1><table><thead><tr><th>Datum</th><th>Bereich</th><th>Leistungserbringer / Mittel</th><th>Diagnosen / Leistungen</th></tr></thead><tbody>${reihen}</tbody></table>`;
+    if (pebsListe(this._hass, { titel, html, quer: true })) return;
     const w = window.open("", "_blank");
     if (!w) return;
-    const html = zeilen.map((z) => `<tr><td>${esc(z.b === "arznei" ? datum(z.vo || z.d) : zeitraum(z.von || z.d, z.bis))}</td><td>${esc(this._bName(z.b, true))}</td><td>${esc(z.b === "arznei" ? (z.am || []).map((m) => m.n).join(", ") : this._erbName(z.e, true))}</td><td>${esc([...(z.dg || []).map((d) => `${d[0]} ${d[3] || ""}`), ...(z.l || []).map((l) => l.t || l.gruppe_name || "")].join("; "))}</td></tr>`).join("");
-    w.document.write(`<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>Leistungen</title><style>body{font:11px system-ui,sans-serif;margin:20px}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ccc;padding:3px 5px;text-align:left;vertical-align:top}h1{font-size:16px}</style></head><body><h1>Leistungen${this._person !== "alle" ? ` – ${esc(this._personName(this._person))}` : ""} (Stand ${datum(this._kpi.datenstand)})</h1><table><thead><tr><th>Datum</th><th>Bereich</th><th>Leistungserbringer / Mittel</th><th>Diagnosen / Leistungen</th></tr></thead><tbody>${html}</tbody></table></body></html>`);
+    w.document.write(`<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>Leistungen</title><style>body{font:11px system-ui,sans-serif;margin:20px}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ccc;padding:3px 5px;text-align:left;vertical-align:top}h1{font-size:16px}</style></head><body>${html}</body></html>`);
     w.document.close();
     w.focus();
     w.print();
