@@ -5,7 +5,7 @@
  * Tooltip und Tabellenansicht zu jedem Diagramm.
  * Optionen: tab (Start-Reiter), person (Schlüssel oder person.xyz), titel.
  */
-const VERSION = "1.26.1";
+const VERSION = "1.26.2";
 const DOMAIN = "pebs_kk_leistungen";
 const HERKUNFT = "peBs Krankenkassenleistungen";
 const STATUS_SENSOR = "sensor.pebs_kk_status";
@@ -3944,7 +3944,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
     }
     if (a === "datei-oeffnen") {
       try {
-        const r = await this._hass.callWS({ type: "auth/sign_path", path: `/api/${DOMAIN}/datei/${encodeURIComponent(el.dataset.name)}`, expires: 300 });
+        const r = await this._hass.callWS({ type: "auth/sign_path", path: `/api/${DOMAIN}/datei/${encodeURIComponent(el.dataset.name)}`, expires: 3600 });
         window.open(r.path, "_blank", "noopener");
       } catch (err) { this._meldung(`Fehler: ${err?.message || err}`); }
       return;
@@ -4654,7 +4654,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
 
   async _dokFenster(ansicht) {
     try {
-      const r = await this._hass.callWS({ type: "auth/sign_path", path: `/api/${DOMAIN}/dokument/${encodeURIComponent(ansicht)}`, expires: 300 });
+      const r = await this._hass.callWS({ type: "auth/sign_path", path: `/api/${DOMAIN}/dokument/${encodeURIComponent(ansicht)}`, expires: 3600 });
       window.open(r.path, "_blank", "noopener");
     } catch (err) { this._meldung(`Öffnen nicht möglich: ${err?.message || err}`); }
   }
@@ -4722,7 +4722,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
 
   async _dokLaden(c) {
     try {
-      const s = await this._hass.callWS({ type: "auth/sign_path", path: `/api/${DOMAIN}/dokument/${encodeURIComponent(c.ansicht)}`, expires: 120 });
+      const s = await this._hass.callWS({ type: "auth/sign_path", path: `/api/${DOMAIN}/dokument/${encodeURIComponent(c.ansicht)}`, expires: 3600 });
       const antwort = await fetch(s.path);
       if (!antwort.ok) throw new Error((await antwort.text().catch(() => "")).slice(0, 200) || `Fehler ${antwort.status}`);
       const typ = (antwort.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
