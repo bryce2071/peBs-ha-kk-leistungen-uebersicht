@@ -190,6 +190,17 @@
   Inhalt zeigt (Lit zeichnet erst im nächsten Microtask – vorher rollte die Seite beim Tippen ganz nach oben); beim
   Tippen gelten zuerst Elemente mit `data-…`/`id`, dann erst Klassen. Gleich in allen peBs-Karten (seit 24.12.2026).
 
+## Mit zwei Fingern zoomen (ab 1.27, gemeinsamer Baustein)
+
+- Wunsch des Nutzers vom 2.1.2027: jede angezeigte oder geöffnete Datei (PDF, Bild, Foto) mit zwei Fingern größer und kleiner
+  ziehen – Regel für alle peBs-Karten, auch für neue Stellen, die eine Datei zeigen.
+- Baustein `PebsZoom` (steht vor „✕ zum Leeren“, Beschreibung in seinem Kopf) – gleich in Geräteverwaltung, Garantieablaufliste,
+  Krankenkassenleistungen, Fahrtenbuch, Hausanalyse, Medikamente (Dexcom-Teil) und News; Änderungen überall mitziehen. Der
+  peBs Assistent hat seit 1.120.0 ein eigenes Verfahren (`_fingerZoom`) mit gleichem Verhalten: 50 bis 500 %, knapp neben
+  100 % rastet es ein, die Stelle zwischen den Fingern bleibt stehen.
+- Hier: Rahmen `.kk-dok-seiten`, Zoom in `c.zoom` (`_dokZu`, `_dokZoomVonHand`).
+- Erklärt zugeklappt unter „Wichtig zu wissen“ (Punkt „Mit zwei Fingern zoomen“).
+
 ## ✕ zum Leeren (ab 1.6.0, gemeinsamer Baustein)
 
 - Wunsch des Nutzers (8.12.2026): in jedem Eingabe- und Suchfeld ein ✕ zum Löschen des Eingetippten. `PebsLeeren` in
