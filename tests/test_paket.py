@@ -106,3 +106,11 @@ def test_pdfjs_kein_zweite_versionsnummer():
     text = KARTE.read_text()
     treffer = re.findall(r"""\b[A-Z_]*VERSION\s*=\s*["'](\d+\.\d+\.\d+[^"']*)["']""", text)
     assert len(set(treffer)) == 1
+
+
+def test_vorschau_haengt_nicht():
+    """Dokumente kommen nur über den Baustein PebsLaden (Zeitgrenze, neuer Versuch, „Neu laden“) – nie mit eigenem fetch,
+    das hängen bleiben kann (Anlass 2.1.2027: „Wird geladen …“ blieb stehen)."""
+    karte = KARTE.read_text(encoding="utf-8")
+    assert karte.count("getDocument(") == 1 and karte.count("await fetch(s.path") == 1
+    assert "await PebsLaden.los(" in karte and "PebsLaden.stopp(" in karte

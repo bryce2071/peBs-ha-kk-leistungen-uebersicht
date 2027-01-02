@@ -521,6 +521,21 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
 - `lernen.py` (gleich in allen Integrationen damit): Die Frage bringt unter `details` die Hinweise mit, bei denen so geantwortet
   wurde – Titel, Tag, Text, Notiz (Regel vom 2.1.2027: Jede Frage bringt alles zum Beantworten mit).
 
+## Dokument laden, ohne hängen zu bleiben (ab 1.28.0, gemeinsamer Baustein `PebsLaden`)
+
+- Wunsch des Nutzers vom 2.1.2027: Ein Dokument blieb öfter bei „Wird geladen …“ stehen, und nur das Neuladen der ganzen Seite
+  half – danach war alles zu, was offen war. Ursache: `fetch` ohne Zeitgrenze; der hängende Abruf blieb auch nach Zu- und
+  Aufklappen gemerkt und hielt eine der wenigen gleichzeitigen Verbindungen des Browsers besetzt.
+- Baustein `PebsLaden` (steht vor „✕ zum Leeren“, Beschreibung in seinem Kopf) – gleich in Assistent, Geräteverwaltung,
+  Garantieablaufliste und Krankenkassenleistungen; Änderungen überall mitziehen, für neue Vorschauen unverändert übernehmen:
+  „Neu laden“ lädt nur dieses Dokument; nach 20, 40 und 90 Sekunden ohne Lebenszeichen wird wirklich abgebrochen
+  (`AbortController`) und von selbst neu versucht; danach steht da, woran es hing (Anmelden, Abholen, Öffnen).
+- Hier: `_dokLaden` (lädt), `_dokLeeren` (bricht ab; Zoom und Seitenzahl bleiben), Knopf `data-dok-aktion="neu"`.
+- Nie wieder eine Vorschau mit eigenem `fetch`/`getDocument` bauen – `test_vorschau_haengt_nicht` prüft das.
+- Erklärt zugeklappt unter „Wichtig zu wissen“ (Punkt „Dokument neu laden“). Geprüft im echten Browser mit einem Abruf, der nie
+  antwortet (`tests/browser_laden.py` im Repo peBs-ha-assistent); den ursprünglichen Hänger beim Nutzer hat niemand gemessen –
+  steht bei ihm „hing beim …“, ist das der nächste Anhaltspunkt.
+
 ## Signierte Links gelten mindestens eine Stunde (ab 1.26.2, Regel für alle peBs-Karten)
 
 - Anlass 2.1.2027: Vorschauen luden mit `auth/sign_path` und `expires: 120`; die Abrufe kamen erst nach Ablauf an. Home
