@@ -248,7 +248,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         return await (await _erlaubt(hass, call)).async_zuzahlung_beleg({}, loeschen=call.data["id"])
 
     async def _assistent_offen(call: ServiceCall) -> ServiceResponse:
-        return (await _erlaubt(hass, call)).assistent_offen(bool(call.data.get("mit_verworfen")))
+        return await (await _erlaubt(hass, call)).assistent_offen(bool(call.data.get("mit_verworfen")))
 
     async def _assistent_entscheiden(call: ServiceCall) -> ServiceResponse:
         d = call.data

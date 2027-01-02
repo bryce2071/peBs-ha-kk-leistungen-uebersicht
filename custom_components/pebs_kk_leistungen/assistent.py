@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import Any
 
 from . import hinweise as hinw
+from .const import DOKUMENT_URL
 
 GRUPPE_HINWEISE = "hinweise"
 GRUPPE_PERSON = "person"  # ab 1.22.0: Dokumente, bei denen keine Person erkannt wurde
@@ -45,15 +46,59 @@ def _datum(iso: Any) -> str:
     return f"{s[8:10]}.{s[5:7]}.{s[0:4]}" if len(s) == 10 else ""
 
 
+def datei_felder(d: dict[str, Any]) -> dict[str, Any]:
+    """Womit der Assistent ein Dokument im Eintrag zeigt (ab 1.26.0): Paperless-Kennung, sonst die eigene Ansicht
+    (hochgeladen oder Synology Drive)."""
+    k = str(d.get("key") or "")
+    if k.startswith("paperless:") and k[10:].isdigit():
+        return {"paperless_id": int(k[10:])}
+    return {"datei": f"{DOKUMENT_URL}/{d['ansicht']}"} if d.get("ansicht") else {}
+
+
+def belege(h: dict[str, Any], dokumente: list[dict[str, Any]] | None,
+           buchungen: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Worauf der Hinweis beruht: seine Dokumente, sonst die neueste Leistungsauskunft; dazu Buchungen aus peBs
+    Kontoauszüge und anklickbare Quellen."""
+    docs = [d for d in h.get("dokumente") or [] if datei_felder(d)]
+    if not docs:
+        la = [d for d in dokumente or [] if d.get("art") == "leistungsauskunft" and not d.get("ausgeblendet")
+              and datei_felder(d) and (not h.get("person") or d.get("person") in (h["person"], "", None))]
+        docs = sorted(la, key=lambda d: str(d.get("datenstand") or d.get("datum") or ""), reverse=True)[:1]
+    zeilen = [{"id": f"dok:{kennung(d.get('key'))}", "datum": str(d.get("datenstand") or d.get("datum") or "")[:10],
+               "titel": str(d.get("titel") or "Dokument"), "text": str(d.get("art_name") or ""), **datei_felder(d)}
+              for d in docs[:10]]
+    zeilen += [{"id": f"b:{b.get('id')}", "datum": str(b.get("datum") or "")[:10],
+                "titel": str(b.get("gegenpartei") or "Buchung"), "text": str(b.get("zweck") or ""),
+                "betrag": b.get("betrag"), "angaben": [["Konto", str(b.get("konto") or "")]]} for b in buchungen or []]
+    aus: dict[str, Any] = {}
+    if len(zeilen) == 1 and docs:
+        aus.update(datei_felder(docs[0]))
+    elif zeilen:
+        aus.update(details=zeilen, details_titel=" und ".join(x for x in (
+            f"{len(docs[:10])} Dokument{'e' if len(docs[:10]) != 1 else ''}" if docs else "",
+            str((h.get("buchungen") or {}).get("titel") or "Buchungen") if buchungen else "") if x))
+    if q := [{"titel": str(x.get("titel") or x["url"]), "url": str(x["url"])} for x in h.get("quellen") or []
+             if isinstance(x, dict) and x.get("url")]:
+        aus["quellen"] = q
+    return aus
+
+
+def einnahmen_jahr(hid: str) -> int | None:
+    """„zz:2024:einnahmen“ → 2024: Die Bruttoeinnahmen werden gleich in der Frage eingetragen."""
+    t = str(hid).split(":")
+    return int(t[1]) if len(t) == 3 and t[0] == "zz" and t[2] == "einnahmen" and t[1].isdigit() else None
+
+
 def _quellen(quellen: Any) -> str:
     teile = []
     for q in quellen or []:
         if isinstance(q, dict):
             titel, url = str(q.get("titel") or "").strip(), str(q.get("url") or "").strip()
             if titel or url:
-                teile.append(f"{titel} ({url})" if titel and url else titel or url)
+                teile.append("" if url else titel)  # mit Adresse: anklickbar im Feld „quellen“
         elif q:
             teile.append(str(q))
+    teile = [t for t in teile if t]
     return "Quellen: " + " · ".join(teile) if teile else ""
 
 
@@ -119,7 +164,9 @@ def hinweis_antwort(aktion: str, werte: dict[str, Any] | None) -> dict[str, Any]
     return {"antwort": zustand, "spaeter": spaeter if zustand == "spaeter" else None, "notiz": notiz}
 
 
-def gruppen(alle_hinweise: list[dict[str, Any]], heute: str, mit_verworfen: bool = False) -> list[dict[str, Any]]:
+def gruppen(alle_hinweise: list[dict[str, Any]], heute: str, mit_verworfen: bool = False,
+            dokumente: list[dict[str, Any]] | None = None,
+            buchungen: dict[str, list[dict[str, Any]]] | None = None) -> list[dict[str, Any]]:
     """Gruppe für ``assistent_offen`` aus ``hinweise.alle_hinweise(ergebnis)`` – jede Kennung nur einmal."""
     offen_h: list[dict[str, Any]] = []
     zu_h: list[dict[str, Any]] = []
@@ -130,6 +177,14 @@ def gruppen(alle_hinweise: list[dict[str, Any]], heute: str, mit_verworfen: bool
             continue
         gesehen.add(hid)
         e, offen = hinweis_eintrag({**h, "offen": (h.get("antwort") or {}).get("offen", True)}, heute)
+        if offen:  # ab 1.26.0: Dokumente und Buchungen stehen in der Frage
+            e.update(belege(h, dokumente, (buchungen or {}).get(hid)))
+            if jahr := einnahmen_jahr(hid):
+                e["felder"] = [{"key": "einnahmen", "name": f"Bruttoeinnahmen des Haushalts {jahr}", "typ": "zahl",
+                                "einheit": "€", "schritt": 0.01, "min": 0, "pflicht": True,
+                                "hinweis": "Alle im Haushalt zusammen; steht auf den Lohnsteuerbescheinigungen."}]
+                e["aktionen"] = [{"key": "einnahmen", "name": "Einnahmen eintragen …", "icon": "mdi:cash-edit",
+                                  "haupt": True, "formular": True}, dict(AKTION_NICHTS)]
         (offen_h if offen else zu_h).append(e)
     return [
         {"key": GRUPPE_HINWEISE, "titel": "Krankenkasse: Hinweise", "icon": "mdi:hospital-box-outline",
@@ -137,7 +192,7 @@ def gruppen(alle_hinweise: list[dict[str, Any]], heute: str, mit_verworfen: bool
                  "„Erledigt“ und „Nichts zu tun“ schließen ab; „Anders beantworten …“ bietet zu prüfen, zu klären, "
                  "wartet auf Antwort, später, nein – mache ich nicht und ignoriert.\n"
                  "Abgeschlossenes verschwindet hier und in der Karte; „Wieder öffnen“ holt es zurück.\n"
-                 "Dokumente einer Person zuordnen und Zuzahlungsbelege eintragen geht weiter in der Karte.",
+                 "Unter jedem Hinweis stehen die Dokumente zum Öffnen und, wo es passt, die Buchungen vom Konto.",
          "leer": "Keine offenen Hinweise.", "eintraege": offen_h, "verworfen": zu_h if mit_verworfen else []},
     ]
 
@@ -175,8 +230,8 @@ def person_gruppe(dokumente: list[dict[str, Any]] | None, personen: list[dict[st
             "id": kennung(x.get("key")), "datum": str(x.get("datenstand") or x.get("datum") or heute)[:10],
             "titel": f"Für wen ist das Dokument „{x.get('titel') or x.get('key')}“?",
             "unter": " · ".join(t for t in (str(x.get("art_name") or ""), *inhalt) if t),
-            "hinweis": "Auf dem Dokument wurde keine Person erkannt – es zählt bisher nur bei „Alle“.\n"
-                       "Ansehen kannst du es in der Karte im Reiter „Dokumente“.",
+            "hinweis": "Auf dem Dokument ließ sich kein Name aus dem Haushalt lesen – es zählt bisher nur bei „Alle“.",
+            **datei_felder(x),
             "aktionen": [{"key": "nicht_auswerten", "name": "Nicht auswerten", "icon": "mdi:eye-off-outline"}],
         }
         if wahl:

@@ -48,3 +48,21 @@ def test_fuer_wen_ist_das_dokument():
     assert assi.kennung("") == "d811c9dc5" and assi.kennung("a") == "de40c292c"  # FNV-1a, wie in der Karte
     # ab 1.22.1: ein Schreiben ohne Leistungen und Krankmeldungen ist keine Frage
     assert assi.ohne_person([{"key": "x", "titel": "PIN-Brief", "person": ""}]) == []
+
+
+def test_belege_in_der_frage():
+    """Ab 1.26.0: Dokumente und Buchungen stehen in der Frage, Einnahmen werden gleich dort eingetragen."""
+    from custom_components.pebs_kk_leistungen import kommunikation
+
+    doks = [{"key": "paperless:7", "titel": "Auskunft", "art": "leistungsauskunft", "datenstand": "2026-12-01"},
+            {"key": "drive:/a.pdf", "ansicht": "abc", "titel": "Krankmeldung", "krankmeldungen": 1}]
+    hs = [{"id": "zahn:x", "titel": "Zahn", "text": "", "quellen": [{"titel": "Q", "url": "https://example.org"}]},
+          {"id": "zz:2024:einnahmen", "titel": "Grenze", "text": ""}]
+    b = {"zahn:x": [{"id": "1", "datum": "2026-01-01", "gegenpartei": "Kasse", "betrag": 5.0}]}
+    g = {e["id"]: e for e in assi.gruppen(hs, "2027-01-01", False, doks, b)[0]["eintraege"]}
+    assert g["zahn:x"]["details"][0]["paperless_id"] == 7 and g["zahn:x"]["details"][1]["betrag"] == 5.0
+    assert g["zahn:x"]["quellen"][0]["url"] and g["zz:2024:einnahmen"]["paperless_id"] == 7
+    assert g["zz:2024:einnahmen"]["aktionen"][0]["key"] == "einnahmen"
+    p = assi.person_gruppe(doks, [{"key": "mia", "name": "Mia"}], "2027-01-01")["eintraege"][0]
+    assert p["datei"].endswith("/abc") and "in der Karte" not in p["hinweis"]
+    assert kommunikation.person_erkennen("Dr. med. Paul Muster, Patient: Mia Muster", {"Paul": "p", "Mia": "m"}) == "m"

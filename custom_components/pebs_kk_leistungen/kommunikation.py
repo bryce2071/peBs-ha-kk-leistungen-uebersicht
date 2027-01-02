@@ -146,6 +146,7 @@ def _briefdatum(kopf: str) -> str | None:
 
 def person_erkennen(text: str, vornamen: dict[str, str]) -> str:
     """Personenschlüssel, wenn genau ein bekannter Vorname im Text vorkommt."""
-    gefunden = {p for v, p in vornamen.items() if len(v) >= 3 and re.search(r"\b" + re.escape(v) + r"\b", text or "",
-                                                                            re.I)}
+    # ab 1.26.0: „Dr. med. Vorname …“ ist der Arzt, nicht die Person
+    t = re.sub(r"\b(?:Prof\.?|Dr\.?)(?:\s+(?:Dr\.?|med\.?|dent\.?|univ\.?|habil\.?|rer\.?|nat\.?))*\s+[A-ZÄÖÜ][\w.-]*", " ", text or "")
+    gefunden = {p for v, p in vornamen.items() if len(v) >= 3 and re.search(r"\b" + re.escape(v) + r"\b", t, re.I)}
     return next(iter(gefunden)) if len(gefunden) == 1 else ""

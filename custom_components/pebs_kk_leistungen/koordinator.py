@@ -307,6 +307,8 @@ class KKLeistungen:
                                               ergebnis.get("text_kopf") or "", self.kassen_muster, self._vornamen(),
                                               art)
         rec = {"key": schluessel, "quelle": meta.get("quelle"), "titel": meta.get("titel"), "datum": datum,
+               # ab 1.26.0: Name im Text – erst selbst nachsehen, dann fragen
+               "person_text": kommunikation.person_erkennen(ergebnis.get("text_kopf") or "", self._vornamen()),
                "stand": meta.get("stand"), "leser": LESER_VERSION, "art": art, "kopf": kopf,
                "zeilen": ergebnis["zeilen"], "krankmeldungen": ergebnis["krankmeldungen"],
                "statistik": erkennen.statistik_ohne_inhalt(ergebnis), "hinweise": ergebnis["hinweise"],
@@ -544,6 +546,8 @@ class KKLeistungen:
             p = kommunikation.person_erkennen(text, {(e.get("name") or "").split(" ")[0]: k for k, e in
                                                      personen.items() if not e.get("ziel")})
         if not p:
+            p = d.get("person_text") or (d.get("kommunikation") or {}).get("person") or ""
+        if not p:
             aktive = [k for k, e in personen.items() if not e.get("ziel")]
             if len(aktive) == 1:
                 p = aktive[0]
@@ -676,10 +680,22 @@ class KKLeistungen:
     def _zeit(self) -> str:
         return dt_util.now().isoformat(timespec="seconds")
 
-    def assistent_offen(self, mit_verworfen: bool = False) -> dict[str, Any]:
+    async def assistent_offen(self, mit_verworfen: bool = False) -> dict[str, Any]:
         """Für „Zu entscheiden“ im peBs Assistenten (ab 1.21.0): die Hinweise als Gruppe, jede Kennung einmal."""
         alle = hinweise.alle_hinweise(self.ergebnis or {})
-        gruppen = [*assi.gruppen(alle, self.heute(), mit_verworfen),
+        buchungen: dict[str, list[dict[str, Any]]] = {}
+        for h in alle:  # ab 1.26.0: Buchungen zum Hinweis aus peBs Kontoauszüge
+            f = (h.get("buchungen") or {}).get("filter")
+            if not f or not (h.get("antwort") or {}).get("offen", True) or \
+                    not self.hass.services.has_service("pebs_kontoauszuege", "buchungen"):
+                continue
+            try:
+                r = await self.hass.services.async_call("pebs_kontoauszuege", "buchungen", {**f, "pro_seite": 12},
+                                                        blocking=True, return_response=True)
+                buchungen[str(h["id"])] = list((r or {}).get("buchungen") or [])
+            except Exception as err:  # noqa: BLE001 – Buchungen sind Zusatz, die Frage kommt trotzdem
+                _LOGGER.debug("Buchungen zu %s nicht erreichbar: %s", h.get("id"), err)
+        gruppen = [*assi.gruppen(alle, self.heute(), mit_verworfen, (self.ergebnis or {}).get("dokumente"), buchungen),
                    assi.person_gruppe((self.ergebnis or {}).get("dokumente"), (self.ergebnis or {}).get("personen"),
                                       self.heute())]
         return {"ok": True, "name": NAME, "gruppen": self.lernen.gruppen(gruppen, alle)}
@@ -703,6 +719,16 @@ class KKLeistungen:
             return {"ok": True, "text": "Zugeordnet."}
         if gruppe != assi.GRUPPE_HINWEISE:
             return {"ok": False, "fehler": f"Unbekannter Bereich „{gruppe}“."}
+        if aktion == "einnahmen" and (jahr := assi.einnahmen_jahr(eid)):  # ab 1.26.0
+            try:
+                betrag = float(str((werte or {}).get("einnahmen") or "").replace(",", "."))
+            except ValueError:
+                betrag = 0
+            if betrag <= 0:
+                return {"ok": False, "fehler": "Bitte die Bruttoeinnahmen als Zahl eintragen."}
+            r = await self.async_zuzahlung_jahr({"jahr": jahr, "einnahmen": [{"name": "Haushalt", "betrag": betrag}]})
+            grenze = r.get("grenze")
+            return {"ok": True, "text": f"Eingetragen. Belastungsgrenze {jahr}: {grenze} €." if grenze else "Eingetragen."}
         try:
             a = assi.hinweis_antwort(aktion, werte)
         except ValueError as err:
