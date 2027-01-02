@@ -558,3 +558,20 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
   `html` (Überschriften, Absätze, `ul`, Tabellen mit `<thead>` – ohne eigenes CSS) und gibt es an `pebsListe` →
   `window.pebsAssistent.liste(hass, { titel, html, quer })` (Assistent ab 1.124.0). Die Ansicht setzt daraus Seiten (Kopf der Tabelle
   und „Seite x von y“ auf jeder) und öffnet gleich die Druckangaben. Ohne den Assistenten bleibt das Browserfenster.
+
+## Aufklappen statt Springen, Doppelpfeil an jeder Zeile (ab 1.31.0)
+
+- Regeln des Nutzers (2.1.2027) für alle peBs-Karten: (1) „So wenig wie möglich rumspringen“ – was er antippt, öffnet sich
+  genau dort als aufklappender Bereich; springen darf nur der Weg in den Persönlichen Berater. (2) Jede aufklappbare Zeile
+  hat rechts einen Doppelpfeil (kein einfacher Pfeil links – der sieht aus wie ein Haken), reagiert auf ganzer Breite und
+  hat unten eine Zeile „Zuklappen“, ebenfalls auf ganzer Breite.
+- Baustein `PebsKlappen` (Stand 02.01.2027, gleich in allen Karten) kann das auch für Bereiche mit eigenem Verfahren:
+  `${PebsKlappen.kopf(offen)}` in die Zeile oben (`kopf(offen, true)` mit dem Wort „aufklappen“, `kopf(offen, false, true)`,
+  wenn der Inhalt in derselben Zeile steckt), `${PebsKlappen.fuss('data-aktion="…"')}` ans Ende mit denselben data-Angaben,
+  `${PebsKlappen.kopfKlein(offen)}` an kleine Knöpfe. Keine eigenen `mdi:chevron-up/down` mehr in solche Zeilen.
+- Baustein `PebsEinblenden` („An Ort und Stelle aufklappen“, gleich in allen Karten): `PebsEinblenden.fuer(this)` mit `.aktionen` (wer
+  bekommt den Doppelpfeil) und `.orte`; beim Antippen `.umschalten(el, () => html)`, nach jedem Zeichnen und vor dem Anbinden der
+  Klicks `.zeichnen()`, beim Wechsel des Reiters `.leeren()`.
+- Buchungen zeigt `PebsVerbund.buchungen(this, id, filter, text)` als Zeile „Buchungen: …“ an Ort und Stelle (Filter wie im Dienst
+  `pebs_kontoauszuege.buchungen`), nie mehr ein Sprung in die Kontoauszüge.
+- Aktion `gehe`: `_einInhalt(d)` baut den Inhalt des Ziels (data-tab, data-id, data-text …) an Ort und Stelle.
