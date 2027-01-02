@@ -504,3 +504,8 @@ Das Repo ist öffentlich. Seit 6.12.2026 gilt (so für alle peBs-Repos festgeleg
   async) und `quellen`. `zz:<Jahr>:einnahmen` wird in der Frage beantwortet (Aktion `einnahmen`).
 - Person: `person_text` je Dokument (`kommunikation.person_erkennen` im Textkopf, Ärzte mit „Dr.“ zählen nicht;
   `LESER_VERSION` 10) – gefragt wird nur, wenn dort kein oder mehr als ein Name steht.
+
+### „Was bedeutet deine Antwort …?“ zeigt die Hinweise dazu (ab 1.26.1)
+
+- `lernen.py` (gleich in allen Integrationen damit): Die Frage bringt unter `details` die Hinweise mit, bei denen so geantwortet
+  wurde – Titel, Tag, Text, Notiz (Regel vom 2.1.2027: Jede Frage bringt alles zum Beantworten mit).
