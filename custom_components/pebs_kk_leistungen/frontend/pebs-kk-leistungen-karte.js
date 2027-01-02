@@ -5,7 +5,7 @@
  * Tooltip und Tabellenansicht zu jedem Diagramm.
  * Optionen: tab (Start-Reiter), person (Schlüssel oder person.xyz), titel.
  */
-const VERSION = "1.28.0";
+const VERSION = "1.29.0";
 const DOMAIN = "pebs_kk_leistungen";
 const HERKUNFT = "peBs Krankenkassenleistungen";
 const STATUS_SENSOR = "sensor.pebs_kk_status";
@@ -54,6 +54,15 @@ const zahlLesen = (s) => {
   return Number.isFinite(x) ? x : NaN;
 };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+/* Groß ansehen, zoomen und drucken in der gemeinsamen Ansicht des peBs Assistenten (ab dessen 1.122.0; gleich in allen
+   peBs-Karten): Merkmal für einen Link, Knopf oder ein Bild, den Tipp fängt der Assistent ab. Ohne ihn bleibt ein Link ein
+   gewöhnlicher Link; Knöpfe nur zeigen, wenn pebsAnsehenDa(). pebsPaperless: Merkmal für einen Link nach Paperless. */
+const pebsAnsehen = (o) => ` data-pebs-ansehen="${esc(JSON.stringify(o))}"`;
+const pebsAnsehenDa = () => typeof window.pebsAssistent?.ansehen === "function";
+const pebsPaperless = (link, titel) => {
+  const m = /\/documents\/(\d+)\/(?:details|preview)/.exec(link || "");
+  return m ? pebsAnsehen({ paperless_id: Number(m[1]), titel: titel || `Paperless #${m[1]}`, link }) : "";
+};
 // Was du früher zur selben Sache geantwortet hast (lernen.py)
 const wissenHtml = (x) => (x?.wissen?.satz ? `<p class="pebs-wissen"><ha-icon icon="mdi:school-outline"></ha-icon><span>${esc(x.wissen.satz)}</span></p>` : "");
 const datum = (iso) => {
@@ -3973,6 +3982,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
     return this._hilfe("allgemein", "Wichtig zu wissen", [
       "<b>Dokument neu laden (neu in 1.28):</b> Lädt ein Dokument, steht „Neu laden“ daneben: Das lädt nur dieses eine neu – alles andere bleibt offen und an seiner Stelle. Ist es schon zu sehen, macht das der Knopf ⟳ in der Leiste darüber. Kommt 20 Sekunden lang nichts an, bricht die Karte den hängenden Abruf ab und versucht es von selbst noch einmal (dann 40, zuletzt 90 Sekunden) und schreibt dazu, woran es hing: „Anmelden“ (Home Assistant), „Abholen“ (Paperless bzw. die Verbindung) oder „Öffnen“ (das PDF auf diesem Gerät).",
       "<b>Mit zwei Fingern zoomen (neu in 1.27):</b> Jede Datei, die du hier ansiehst (PDF, Foto), lässt sich mit zwei Fingern größer und kleiner ziehen; die Stelle zwischen den Fingern bleibt stehen, mit einem Finger schiebst du den Ausschnitt. Ein PDF wird nach dem Loslassen scharf nachgezeichnet, die Lupen-Knöpfe und die Prozentzahl gehen mit. Am Rechner: Strg + Mausrad. Gezoomt wird nur die Datei in ihrem Rahmen, nicht die ganze Seite.",
+      "<b>Groß ansehen und drucken (neu in 1.29):</b> Über jeder Datei, die du hier ansiehst, steht jetzt „Drucken“. Dokumente und Belege, die bisher in einem neuen Fenster aufgingen („öffnen“), zeigt die Karte jetzt in derselben großen Ansicht. Dort gibt es Plus und Minus, zwei Finger zum Zoomen und „Drucken“: Das schickt es direkt an den Drucker zu Hause (Schwarzweiß voreingestellt; Farbe, Seiten und Exemplare wählst du vorher), gespeichert wird nichts. Das Kreuz oder die Zurück-Taste schließt die Ansicht, du bist wieder an derselben Stelle. Braucht den peBs Assistenten (ab 1.122).",
 "<b>Für wen ist das Dokument? (neu in 1.22):</b> Wird auf einem Dokument mit Leistungen oder Krankmeldungen keine Person erkannt (bei anderen Schreiben ändert die Person nichts an der Auswertung – seit 1.22.1 wird dort nicht gefragt), steht das jetzt als Frage im peBs Assistenten unter „Zu tun“ › „Zu entscheiden“ („Krankenkasse: Für wen ist das Dokument?“): <b>Person wählen …</b> ordnet es zu, <b>Nicht auswerten</b> blendet es aus. Im Reiter „Dokumente“ hat so ein Dokument den Knopf <b>Für wen? Im Berater entscheiden</b> – er springt direkt zu genau diesem Eintrag. Die Auswahl „Person: … zuordnen“ daneben bleibt: Damit änderst du eine Zuordnung nachträglich.",
 "<b>Entscheiden im Persönlichen Assistenten (neu in 1.21):</b> Hinweise beantwortest du nicht mehr hier, sondern im peBs Assistenten unter „Zu tun“ › „Zu entscheiden“ („Krankenkasse: Hinweise“). Hier steht je Hinweis nur noch eine Zeile mit <b>Im Berater entscheiden</b> – der Tipp springt direkt zu genau diesem Eintrag, dort stehen der ganze Text und die Antworten (Erledigt, Nichts zu tun, Anders beantworten … mit zu prüfen, zu klären, wartet auf Antwort, später, nein – mache ich nicht, ignoriert). Jeder Hinweis steht dort nur einmal, auch wenn er hier bei „Alle“ und bei einer Person erscheint. Was du dort abhakst, verschwindet auch hier; „Zurück zu den Krankenkassenleistungen“ führt wieder hierher. <b>Hier bleiben:</b> Dokumente einer Person zuordnen (Reiter „Dokumente“) und eigene Zuzahlungsbelege eintragen – das sind Korrekturen bzw. Eintragen, keine Fragen. Ohne den Assistenten (oder mit einer Fassung vor 1.114) bleibt alles wie bisher in dieser Karte.",
       "<b>Fragezeichen und Zahnrad (neu in 1.20):</b> Alle Erklärungen stehen jetzt hinter dem <b>Fragezeichen</b> rechts über der Karte – zuerst die zum gerade offenen Reiter, darunter die allgemeinen. In den Reitern selbst stehen keine Erklärungen mehr; auch „Zuzahlungsbefreiung – kurz erklärt“ (Reiter Zuzahlungen) und „Woher bekomme ich die Leistungsauskunft?“ (Reiter Dokumente) findest du dort. Das <b>Zahnrad</b> daneben öffnet die Schalter „Im Menü mitzählen“; eigene Einstellungen hat diese Karte nicht – Quellen und Suchbegriffe stehen weiter unter Einstellungen → Geräte & Dienste. Beide Bereiche schließt du oben oder unten an der farbigen Zeile.",
@@ -4842,7 +4852,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
       const zeigen = d.ansicht ? `<button class="link" data-aktion="h-dok" data-key="${esc(k)}"><ha-icon icon="${auf ? "mdi:chevron-up" : "mdi:file-eye-outline"}"></ha-icon>${auf ? "Dokument ausblenden" : "Dokument anzeigen"}</button><button class="link" data-aktion="h-dok-neu" data-ansicht="${esc(d.ansicht)}"><ha-icon icon="mdi:open-in-new"></ha-icon>In neuem Fenster</button>` : "";
       const paperless = d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener"><ha-icon icon="mdi:open-in-new"></ha-icon>in Paperless</a>` : "";
       return `<div class="h-dok" data-anker="h-dok:${esc(k)}"><div><b>${esc(d.titel)}</b>${d.art_name ? ` · ${esc(d.art_name)}` : ""}${d.datum ? ` · ${esc(datum(d.datum))}` : ""} <span class="klein">(${esc(QUELLE_NAME[d.quelle] || d.quelle || "")})</span></div>
-        <div class="links">${zeigen}${paperless}</div>${auf ? `<div class="kk-dok" data-kk-dok="${esc(d.ansicht)}" data-kk-dok-key="${esc(k)}"></div>` : ""}</div>`;
+        <div class="links">${zeigen}${paperless}</div>${auf ? `<div class="kk-dok" data-kk-dok="${esc(d.ansicht)}" data-kk-dok-key="${esc(k)}" data-kk-dok-titel="${esc(d.titel || "Dokument")}"></div>` : ""}</div>`;
     }).join("")}</div>`;
   }
 
@@ -5043,6 +5053,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
     const zoom = !!(c.pdf || c.bild);
     return `<div class="knoepfe kk-dok-leiste">${zoom ? `<button class="knopf klein flach" data-dok-aktion="kleiner" title="Kleiner" ${c.zoom <= DOK_ZOOM[0] ? "disabled" : ""}><ha-icon icon="mdi:magnify-minus-outline"></ha-icon></button><span class="klein">${Math.round(c.zoom * 100)} %</span><button class="knopf klein flach" data-dok-aktion="groesser" title="Größer" ${c.zoom >= DOK_ZOOM[DOK_ZOOM.length - 1] ? "disabled" : ""}><ha-icon icon="mdi:magnify-plus-outline"></ha-icon></button>` : ""}
       ${c.pdf && c.seiten > 1 ? `<span class="klein">${Math.min(c.bis, c.seiten)} von ${c.seiten} Seiten</span>` : ""}
+      ${pebsAnsehenDa() ? `<button class="knopf klein flach"${pebsAnsehen({ pfad: `/api/${DOMAIN}/dokument/${encodeURIComponent(c.ansicht)}`, titel: c.el.parentNode?.dataset?.kkDokTitel || "Dokument", drucken: true })} title="Auf dem Drucker zu Hause ausdrucken"><ha-icon icon="mdi:printer-outline"></ha-icon>Drucken</button>` : ""}
       <button class="knopf klein flach" data-dok-aktion="oeffnen" title="In neuem Fenster öffnen"><ha-icon icon="mdi:open-in-new"></ha-icon>Öffnen</button>
       <button class="knopf klein flach" data-dok-aktion="neu" title="Nur dieses Dokument neu laden"><ha-icon icon="mdi:refresh"></ha-icon></button></div>`;
   }
@@ -5716,7 +5727,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
     const jahre = (km.jahre || []).slice().reverse();
     const mehrere = this._person === "alle" && this._aktivePersonen.length > 1;
     const faelle = (km.faelle || []).map((f) => `<tr><td>${zeitraum(f.von, f.bis)}${mehrere && f.person ? `<div class="klein">${esc(this._personName(f.person))}</div>` : ""}</td><td class="zahl">${fmtZahl(f.tage, 0)}</td><td class="zahl">${fmtZahl(f.arbeitstage, 0)}</td><td>${esc((f.diagnosen || []).join(", ") || "–")}</td><td class="zahl">${(f.bescheinigungen || []).length}</td><td>${f.ueber_6_wochen ? this._status("kritisch", "über 6 Wochen", "mdi:alert") : f.nahe_6_wochen ? this._status("pruefen", "nahe 6 Wochen", "mdi:alert-outline") : ""}</td></tr>`).join("");
-    const beleg = (b) => (b.manuell ? "eigener Eintrag" : `${b.url ? `<a href="${esc(b.url)}" target="_blank" rel="noopener">${esc(b.titel || "öffnen")}</a>` : esc(b.titel || "Dokument")}${b.quelle && QUELLE_NAME[b.quelle] ? ` (${esc(QUELLE_NAME[b.quelle])})` : ""}`);
+    const beleg = (b) => (b.manuell ? "eigener Eintrag" : `${b.url ? `<a href="${esc(b.url)}" target="_blank" rel="noopener"${pebsPaperless(b.url, b.titel)}>${esc(b.titel || "öffnen")}</a>` : esc(b.titel || "Dokument")}${b.quelle && QUELLE_NAME[b.quelle] ? ` (${esc(QUELLE_NAME[b.quelle])})` : ""}`);
     const liste = (km.liste || []).map((k) => {
       const weitere = (k.belege || []).filter((b) => b.id !== k.id);
       return `<div class="km" data-anker="km:${esc(k.id)}">
@@ -6046,7 +6057,7 @@ class PebsKKLeistungenKarte extends HTMLElement {
       <select data-filter="_kfilter.jahr">${opt("", "alle Jahre", !f.jahr)}${Object.keys(nJ).sort().reverse().map((k) => opt(k, `${k} (${nJ[k]})`, f.jahr === k)).join("")}</select>
       <input type="search" data-filter="_kfilter.text" data-fokus="ktext" placeholder="Betreff, Text …" value="${esc(f.text)}"><span class="anzahl">${liste.length} Einträge</span></div>`;
     const zeilen = liste.slice(0, this._offen.has("komm-alle") ? 2000 : 80).map((c) => {
-      const link = c.link ? `<a href="${esc(c.link)}" target="_blank" rel="noopener"><ha-icon icon="mdi:open-in-new"></ha-icon> öffnen</a>` : "";
+      const link = c.link ? `<a href="${esc(c.link)}" target="_blank" rel="noopener"${pebsPaperless(c.link, c.betreff)}><ha-icon icon="mdi:open-in-new"></ha-icon> öffnen</a>` : "";
       return `<div class="komm" data-anker="c:${esc(c.id)}"><div class="l-datum">${datum(c.datum)}${c.zeit && String(c.zeit).length > 10 ? `<small>${esc(String(c.zeit).slice(11, 16))}</small>` : ""}</div>
         <ha-icon class="richtung r-${esc(c.richtung)}" icon="${RICHTUNG_ICON[c.richtung] || "mdi:circle-small"}" title="${esc(w.richtungen?.[c.richtung] || "")}"></ha-icon>
         <div class="l-inhalt"><div class="l-kopf"><b>${esc(c.betreff)}</b>${this._cz(`komm:${c.id}`)}</div>
@@ -6094,8 +6105,8 @@ class PebsKKLeistungenKarte extends HTMLElement {
     };
     const liste = doks.map((x) => {
       const icon = { leistungsauskunft: "mdi:file-table-outline", medikationsliste: "mdi:pill", patientenquittung: "mdi:receipt-text-outline", krankmeldung: "mdi:bed-outline", leer: "mdi:file-hidden" }[x.art] || "mdi:file-document-outline";
-      const oeffnen = x.quelle === "datei" ? `<button class="link" data-aktion="datei-oeffnen" data-name="${esc(x.key.slice(6))}"><ha-icon icon="mdi:open-in-new"></ha-icon> öffnen</button>`
-        : x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener"><ha-icon icon="mdi:open-in-new"></ha-icon> öffnen</a>` : "";
+      const oeffnen = x.quelle === "datei" ? `<button class="link" data-aktion="datei-oeffnen" data-name="${esc(x.key.slice(6))}"${pebsAnsehen({ pfad: `/api/${DOMAIN}/datei/${encodeURIComponent(x.key.slice(6))}`, titel: x.titel || x.key.slice(6) })}><ha-icon icon="mdi:file-eye-outline"></ha-icon> öffnen</button>`
+        : x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener"${pebsPaperless(x.url, x.titel)}><ha-icon icon="mdi:open-in-new"></ha-icon> öffnen</a>` : "";
       const bereiche = Object.entries(x.bereiche || {}).map(([b, n]) => `${esc(this._bName(b, true))} ${n}`).join(", ");
       return `<div class="dok ${x.ausgeblendet ? "aus" : ""}"><ha-icon class="e-icon" icon="${icon}"></ha-icon>
         <div class="l-inhalt"><div class="l-kopf"><b>${esc(x.titel)}</b>${this._cz(`dok:${x.key}`)}${this._chip(x.art_name)}${x.ausgeblendet ? this._chip("ausgeblendet", "mdi:eye-off-outline") : ""}</div>
